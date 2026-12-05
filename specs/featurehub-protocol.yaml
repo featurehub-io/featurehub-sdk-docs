@@ -32,10 +32,13 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.2.0
+  version: 1.3.0
   sdk_version: 2
   status: implemented-in-dart
   changelog:
+    - version: 1.3.0
+      changes:
+        - "fhubWhenActive is withdrawn: FeatureHub will not go in this direction. encoding.rollout_strategy.well_known_field_names is gone, and encoding.evaluation_context no longer drops a context key named fhubWhenActive: it is an ordinary key, passed through unchanged, even though the Edge OpenAPI's StrategyAttributeWellKnownNames still lists it. The when-active and when-active-combined conformance checks are removed. An SDK that implemented fhubWhenActive under 1.2.0 SHOULD remove it: its strategy matcher, the context mapper's special handling of the key, and its tests (rollout-strategies.yaml 1.3.0, feature-snapshot-protocol.yaml 2.1.0)"
     - version: 1.2.0
       changes:
         - "featurehub_edge.feature_updates: every SDK, client- and server-side, MUST provide a feature updater: PUT <host>/features/<apiKey>/<featureKey> with a FeatureStateUpdate (value, updateValue, lock), changing a feature's value or lock in an environment through Edge, as tests and test tools do. Its result is the outcome Edge answered (applied, unchanged, invalid, forbidden, not found, not possible, unavailable) and never an exception for an HTTP status"
@@ -160,35 +163,10 @@ encoding:
             properties:
               id: {type: string}
               conditional: {enum: [EQUALS, ENDS_WITH, STARTS_WITH, GREATER, GREATER_EQUALS, LESS, LESS_EQUALS, NOT_EQUALS, INCLUDES, EXCLUDES, REGEX]}
-              fieldName: {type: string, description: "The context attribute to match, or a strategy-only well-known name (well_known_field_names)."}
+              fieldName: {type: string, description: "The context attribute to match."}
               values: {type: [array, "null"], description: "Nullable; absent or null has the same meaning as an empty list."}
               type: {enum: [STRING, SEMANTIC_VERSION, NUMBER, DATE, DATETIME, BOOLEAN, IP_ADDRESS]}
 
-    well_known_field_names:
-      description: >-
-        Attribute fieldNames that FeatureHub sets in a strategy and that are
-        not read from the evaluation context.
-      fhubWhenActive: >-
-        Its values hold one ISO-8601 date-time, always UTC and written to the
-        second (e.g. "2026-12-01T09:00:00Z"). The current time of the machine
-        the SDK runs on, truncated to the second, is compared against it with
-        the attribute's conditional: EQUALS,
-        NOT_EQUALS, GREATER, GREATER_EQUALS, LESS or LESS_EQUALS, the clock on
-        the left (GREATER_EQUALS, the usual case, matches at or after the
-        time, so a strategy can activate a feature at a given moment; LESS
-        matches until it). Any other conditional (INCLUDES, EXCLUDES,
-        STARTS_WITH, ENDS_WITH, REGEX) never matches. The attribute's type is
-        ignored: the value is always a date-time string. The time always
-        comes from the clock, never from the context (the application cannot
-        supply it: evaluation_context drops a context key of that name). The
-        name is case-insensitive. It combines freely with every other rule a
-        strategy can hold (other attributes, a percentage,
-        percentageAttributes), ANDed with them, for example to change a
-        percentage, or roll out to specific countries, at a given time;
-        nothing may prevent such a combination. Evaluation is in rollout-strategies.yaml
-        algorithm.well_known_attributes.fhubWhenActive.
-      example:
-        {id: s1, value: true, attributes: [{fieldName: fhubWhenActive, type: DATETIME, conditional: GREATER_EQUALS, values: ["2026-12-01T09:00:00Z"]}]}
     decoding_rules:
       - "attributes, percentageAttributes, an attribute's values and percentage are nullable, and may be absent: decoders MUST accept null and absence (other SDKs keep them as null; the Dart one decodes the lists as empty lists)"
       - "the meaning is the same either way: evaluation (rollout-strategies.yaml) treats a null or absent list exactly like an empty one, and a null percentage as none"
@@ -259,17 +237,16 @@ encoding:
         schema of the FeatureHub Edge OpenAPI definition
         (currently http://api.dev.featurehub.io/edge/1.2.0.yaml, from which
         featurehub_client_api is generated; currently device, country, platform, userkey,
-        session, version, and fhubWhenActive, which is a strategy attribute
-        only and is dropped from the context, below). They are recognised case-insensitively and
+        session and version). They are recognised case-insensitively and
         written lowercase; userkey is handled by the rule above. Nothing else
         (email, for example) is well-known: implementations SHOULD take the
         list from the generated model rather than keep their own copy.
       - >-
-        a key fhubWhenActive (case-insensitive) is dropped: it is a
-        strategy-only name (rollout_strategy.well_known_field_names), never
-        supplied by the application, so it is neither sent to a source nor
-        seen by local evaluation. If StrategyAttributeWellKnownNames lists it,
-        this rule still applies; it is not a context key.
+        fhubWhenActive is not a well-known key, though the Edge OpenAPI's
+        StrategyAttributeWellKnownNames lists it: it has no special meaning
+        (rollout-strategies.yaml 1.3.0), so a context key of that name passes
+        through unchanged like any other, and it is never lowercased or
+        dropped.
       - any other key passes through unchanged (case preserved)
       - "allowed values: string, number, boolean, date-time, or a list of those"
       - "any other value (an object, or a list containing one) is an invalid context: server -> 400; client provider -> INVALID_CONTEXT error"
@@ -1687,24 +1664,6 @@ conformance:
     check: "features received, a context change (readiness Stale, never NotReady), then a failure: connection_failed is raised, readiness stays Stale (not Failed), and the old features still resolve"
   - id: context-change-readiness
     check: "a context change takes readiness Ready -> Stale and, when the new context's features arrive, Stale -> Ready; the provider reports RECONCILING then CONTEXT_CHANGED, never STALE"
-  - id: when-active
-    check: >-
-      a strategy whose only attribute is fhubWhenActive GREATER_EQUALS a time
-      T (and a clock the test controls) does not match before T and matches
-      at T and after, with no new features delivered in between; with LESS
-      it matches before T and not from T; with INCLUDES or EXCLUDES it never
-      matches; a type other than DATETIME changes nothing; a context with
-      fhubWhenActive set (to a time before T) changes nothing, and the key is
-      not in the x-featurehub header or the query parameters sent; it is
-      compared to the second: at T plus 999ms EQUALS still matches and
-      GREATER does not, and at T plus 1s GREATER matches
-  - id: when-active-combined
-    check: >-
-      a strategy with fhubWhenActive at T and country EQUALS nz matches a
-      context with country nz only at or after T, and never one with
-      country au; a 100% strategy with fhubWhenActive at T matches any
-      user key only at or after T; neither is rejected or skipped at
-      decoding or configuration
   - id: date-time-wire-value
     check: "a context date-time with a fraction of a second (2026-11-17T02:47:28.456Z) is sent as 2026-11-17T02:47:28Z, in the x-featurehub header and the query parameters alike, and contextSha is the SHA-256 of that header"
   - id: date-time-utc
