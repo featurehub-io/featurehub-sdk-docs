@@ -32,10 +32,18 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.3.0
+  version: 1.4.0
   sdk_version: 2
-  status: implemented-in-dart
+  status: "1.3.1 is implemented in Dart; 1.4.0's strategy evaluation (rollout-strategies.yaml 2.0.0) is not yet implemented by any SDK"
   changelog:
+    - version: 1.4.0
+      changes:
+        - "featurehub_edge.sdk_version.generations: generation 2 now includes strategy evaluation. An SDK MUST NOT send sdk_version=2 unless it evaluates rollout strategies by rollout-strategies.yaml 2.0.0: SemVer 2.0.0 versions and node-semver ranges (SEMANTIC_VERSION INCLUDES / EXCLUDES), \"none of the values\" for NOT_EQUALS, NUMBER's string conditionals never matching, NUMBER compared as doubles, and REGEX as a search. Strategy values are part of the responses an SDK relies on, so FeatureHub can use the generation to know whether a client understands a range. An SDK that already sends 2 MUST implement it, or go back to not sending sdk_version until it does"
+        - "conformance strategy-evaluation: the golden fixture's cases pass (rollout-strategies.yaml golden_fixture)"
+    - version: 1.3.1
+      changes:
+        - "featurehub_edge.streaming.last_event_id.short_connections.measured_from was written twice (a duplicate YAML key, which strict parsers reject and lenient ones resolve by dropping one copy); the two are merged into one, keeping both: browsers measure from creating the EventSource or the error that begins its reconnection, and an attempt that fails before the stream opens is an ordinary failure, not a short connection. No behaviour changes"
+        - "featurehub_edge.streaming.heartbeat: Edge can be configured to send a heartbeat, an ack event every few seconds whose data is a JSON string (\"❤️\"), not an object, and which has no id: field. SDKs MUST ignore it, whatever its data, without failing to decode it, and it leaves the last event id unchanged; it counts as data for a read timeout and as an event showing the connection works (attempt_reset). It does not change quiet_connections: an SDK cannot know the heartbeat is on. With a heartbeat and no eviction, Edge never ends a connection itself, so never sends bye (bye_ends_cleanly)"
     - version: 1.3.0
       changes:
         - "fhubWhenActive is withdrawn: FeatureHub will not go in this direction. encoding.rollout_strategy.well_known_field_names is gone, and encoding.evaluation_context no longer drops a context key named fhubWhenActive: it is an ordinary key, passed through unchanged, even though the Edge OpenAPI's StrategyAttributeWellKnownNames still lists it. The when-active and when-active-combined conformance checks are removed. An SDK that implemented fhubWhenActive under 1.2.0 SHOULD remove it: its strategy matcher, the context mapper's special handling of the key, and its tests (rollout-strategies.yaml 1.3.0, feature-snapshot-protocol.yaml 2.1.0)"
@@ -651,7 +659,7 @@ transport:
       a transport carrying them verbatim maps name -> notification and passes
       the decoded data.
     event_names:
-      ack: ignore
+      ack: 'ignore, whatever its data: a heartbeat ack carries a JSON string, not an object (featurehub_edge.streaming.heartbeat)'
       bye: bye
       failure: failure
       features: features
@@ -1055,7 +1063,13 @@ featurehub_edge:
         connection (streaming.last_event_id). An SDK MUST NOT send 2 unless
         it implements streaming.last_event_id in full: keeping and sending
         the id, quiet connections, bye_ends_cleanly, short_connections and
-        context_change.
+        context_change. Nor unless it evaluates rollout strategies by
+        rollout-strategies.yaml 2.0.0, SemVer ranges included (the
+        conformance check strategy-evaluation): a generation 2 client
+        understands every strategy FeatureHub sends it, so a SEMANTIC_VERSION
+        rule may use a range (^1.2, >=1.0.0 <2.0.0) for INCLUDES and
+        EXCLUDES, which an older SDK would compare as a version and get
+        wrong.
     edge_behaviour: >-
       Edge does not require it and MUST NOT reject a request without it
       (older SDKs do not send it); it does not affect which features are
@@ -1306,11 +1320,14 @@ featurehub_edge:
         or less:
         otherwise every quiet connection ends as a timeout, counted as a
         failure (connection_errors), and the client backs off, or stops for
-        good, while Edge is healthy.
+        good, while Edge is healthy. This holds even though Edge can be
+        configured to send a heartbeat (heartbeat): an SDK cannot tell
+        whether it is on, so it MUST NOT rely on one.
       bye_ends_cleanly: >-
         Edge always sends bye when it closes a connection itself, and only
         when it evicts the connection at the end of its wait (60 seconds or
-        more). A connection that ends after a bye, and that was open for at
+        more). Edge configured with a heartbeat and no eviction never ends a
+        connection itself, so never sends bye (heartbeat.without_eviction). A connection that ends after a bye, and that was open for at
         least the short-connection threshold (short_connections), ended
         cleanly: it is not a failure, it resets the count of consecutive
         failures (connection_errors.attempt_reset), and the client
@@ -1321,12 +1338,15 @@ featurehub_edge:
         threshold: 10 seconds
         measured_from: >-
           The request: the threshold runs from when the connection's request
-          is sent, not from when its response opens, so a server or proxy
-          that is slow to send the response headers does not make a long
-          connection look short. A cache replaying a closed stream answers
-          at once, so it is caught either way. In browsers, from creating the
-          EventSource, or from the error that begins one of its own
-          reconnections.
+          is sent, not from when its response opens. A server or proxy that
+          is slow to send the response headers, or holds them back until it
+          has data (until Edge's bye, on a quiet connection), would otherwise
+          make a long connection look short. A cache replaying a closed
+          stream answers at once, so it is caught either way. In browsers,
+          from creating the EventSource, or from the error that begins one of
+          its own reconnections. A connection attempt that fails before the
+          stream opens is a failure as usual (connection_errors), not a short
+          connection.
         rule: >-
           Edge never ends a connection of its own accord sooner than the end
           of its wait, so a connection that ends less than 10 seconds after
@@ -1346,13 +1366,6 @@ featurehub_edge:
           first-attempt delay, for ever. Counted as failures, they back off to
           the maximum wait, and stop where a maximum number of attempts is
           configured (a permanent failure: stopping_for_good).
-        measured_from: >-
-          The 10 seconds are measured from the request, not from the
-          response: a server or proxy that holds the response headers back
-          until it has data (until Edge's bye, on a quiet connection) would
-          otherwise make a long connection look short. A connection attempt
-          that fails before the stream opens is a failure as usual
-          (connection_errors), not a short connection.
         reset_timing: >-
           The reset an event earns (attempt_reset) therefore takes effect
           once the threshold has passed since the request: an event in
@@ -1388,6 +1401,39 @@ featurehub_edge:
         Otherwise Edge would answer that nothing is new, and the repository
         would keep the old context's features (and, after a context change,
         wait for a readiness that never comes).
+    heartbeat:
+      description: >-
+        Edge can be configured (edge.sse.heartbeat-period, off by default) to
+        send a heartbeat down every open stream every few seconds, so that it
+        notices clients that have gone and so that proxies and load
+        balancers do not close a quiet connection as idle. On the wire it is
+        an ack event with a JSON string as its data and no id: field:
+      wire: |-
+        event: ack
+        data: "❤️"
+      rule: >-
+        An SDK MUST ignore every ack, the heartbeat included (events), and
+        MUST NOT fail on its data: unlike Edge's other events, including the
+        ack that opens a connection ({"status":"discover"}), the heartbeat's
+        data is a JSON string, not an object. An SDK that decodes event data
+        before dispatching on the event name MUST accept any JSON value for
+        ack, or not decode it at all. The heartbeat has no id: field, so the
+        last event id is left as it was (last_event_id.rule).
+      effects: >-
+        A heartbeat is data on the stream, so it resets a read timeout
+        (last_event_id.quiet_connections), and it is an ack, so it is an
+        event showing the connection works (connection_errors.attempt_reset;
+        after the short-connection threshold, as for any event:
+        last_event_id.short_connections). It changes nothing else: no
+        notification, no change to readiness.
+      without_eviction: >-
+        Edge's eviction (edge.sse.drop-after-seconds) and heartbeat are
+        configured separately. With eviction turned off and a heartbeat on,
+        Edge never ends a connection itself, so it never sends bye: the
+        stream stays open, carrying heartbeats and updates, until the
+        network or a proxy ends it. Such an end has no bye, so it is a
+        failure under connection_errors.classification, and the client
+        reconnects with its Last-Event-ID as usual.
     server_evaluated:
       support: >-
         OPTIONAL. An SDK MAY support server-evaluated keys (no '*') over
@@ -1415,6 +1461,7 @@ featurehub_edge:
         keys over streaming (they do not send x-featurehub on the SSE
         connection), so they are bound by when_unsupported.
     events:
+      - "ack: ignore, whatever its data; the heartbeat is an ack whose data is a JSON string (heartbeat)"
       - "features / feature / delete_feature: as transport.relaying_featurehub_events"
       - "failure: notify(failure), close; no reconnect"
       - "bye: notify(bye) (the provider stays ready; it is not reported as stale); the connection ends cleanly, and the client reconnects with its Last-Event-ID (last_event_id.bye_ends_cleanly), unless it was a short connection, which is a failure (last_event_id.short_connections)"
@@ -1666,6 +1713,17 @@ conformance:
     check: "a context change takes readiness Ready -> Stale and, when the new context's features arrive, Stale -> Ready; the provider reports RECONCILING then CONTEXT_CHANGED, never STALE"
   - id: date-time-wire-value
     check: "a context date-time with a fraction of a second (2026-11-17T02:47:28.456Z) is sent as 2026-11-17T02:47:28Z, in the x-featurehub header and the query parameters alike, and contextSha is the SHA-256 of that header"
+  - id: strategy-evaluation
+    check: >-
+      Rollout strategies are evaluated by rollout-strategies.yaml 2.0.0: every
+      case of the golden fixture (specs/fixtures/typescript_golden.json) gives
+      its `result` (not `typescript`), with the exceptions its
+      known_typescript_bugs list, and matchers.matcher_vectors and
+      matchers.utc_vectors all reproduce. This includes SEMANTIC_VERSION
+      ranges (INCLUDES ^1.2.0 matches 1.3.0 but not 1.2.3-beta.1), NOT_EQUALS
+      as "none of the values", and NUMBER's string conditionals never
+      matching. Required of an SDK that sends sdk_version=2
+      (featurehub_edge.sdk_version.generations)
   - id: date-time-utc
     check: "with the machine's time zone set to one other than UTC (TZ=Pacific/Auckland, say), DATE and DATETIME attributes read a date-time without an offset as UTC, and a supplied string that is not ISO-8601 never matches: rollout-strategies.yaml matchers.utc_vectors"
   - id: extra-headers-precedence
