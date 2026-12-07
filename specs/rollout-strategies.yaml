@@ -12,12 +12,13 @@
 #
 # NORMATIVE SOURCE: the golden fixture, not this prose. Every behaviour here is
 # what the FeatureHub TypeScript SDK does (packages/core src/strategy_matcher),
-# captured as 5,940 matcher cases, 425 strategy scenarios, 400 percentages and
+# captured as 8,833 matcher cases, 425 strategy scenarios, 400 percentages and
 # 15 hashes in fixtures/typescript_golden.json (next to this file, in
 # featurehub-sdk-docs). Where this text and the fixture disagree, the
-# fixture wins. The one deliberate difference from TypeScript is numbers
-# (js_conversions.strict_number): the fixture records the strict result, and
-# TypeScript's beside it. FeatureHub Edge evaluates server-evaluated keys with its own
+# fixture wins. The deliberate differences from TypeScript are NUMBER
+# (js_conversions.strict_number; its string conditionals never match) and
+# SEMANTIC_VERSION (SemVer 2.0.0 and node-semver ranges): the fixture records
+# this specification's result, and TypeScript's beside it. FeatureHub Edge evaluates server-evaluated keys with its own
 # (Java) implementation; a difference between Edge and the fixture is a bug to
 # report, not something an SDK should copy.
 #
@@ -30,9 +31,18 @@
 
 spec:
   name: featurehub-rollout-strategies
-  version: 1.3.0
-  status: implemented-in-dart; conforms to the TypeScript SDK via the golden fixture
+  version: 2.0.0
+  status: "1.3.0 is implemented in Dart; 2.0.0 is not yet implemented by any SDK or by FeatureHub Edge. Conformance is the golden fixture"
   changelog:
+    - version: 2.0.0
+      changes:
+        - "EQUALS / NOT_EQUALS mean \"is one of the values\" / \"is none of the values\" for every type: the values are a set of candidates, never an array to compare with the supplied one. Unchanged for STRING, NUMBER, DATE, DATETIME and IP_ADDRESS; matcher_vectors now show STRING NOT_EQUALS with two values, which is false for either of them"
+        - "matchers.SEMANTIC_VERSION is rewritten. A version is SemVer 2.0.0 (an optional leading v, and a missing minor or patch read as 0), ordered by SemVer precedence, so pre-releases are understood (1.2.3-beta < 1.2.3). A supplied value that is not a version never matches, and values that are not versions are ignored. NOT_EQUALS is \"no value is equal\", where 1.x said ANY value unequal (almost always true). INCLUDES / EXCLUDES now mean the supplied version satisfies any / none of the values as node-semver ranges (^1.2, ~1.2, >=1.0.0 <2.0.0, 1.x || >=3.0.0, 1.2.3 - 2.3.4), where 1.x made them the same as EQUALS / NOT_EQUALS"
+        - "matchers.NUMBER: INCLUDES, EXCLUDES, STARTS_WITH, ENDS_WITH and REGEX never match (as BOOLEAN's other conditionals), where 1.x applied them to the number written as a string. EQUALS and the orderings compare IEEE-754 doubles: 2.50 equals 2.5, and 0.1 equals 0.1"
+        - "REGEX is a search: the pattern may match anywhere in the supplied value, with no implied ^ or $ (matchers.regex). Unchanged from 1.x, which did not say so"
+        - "the golden fixture's new cases are appended (8,833 matcher cases, from 5,940). 338 earlier NUMBER and SEMANTIC_VERSION cases change their `result`; each carries TypeScript's result as `typescript` (1,033 cases in all, from 170). The generator is pinned to the TypeScript SDK release the fixture was captured from (golden_fixture.regenerate)"
+        - "an SDK conforming to 1.3.0 MUST change its NUMBER and SEMANTIC_VERSION matchers, and update its copy of the fixture"
+        - "part of the SDK wire generation 2: an SDK MUST NOT send sdk_version=2 to Edge unless it evaluates strategies by this version, SemVer ranges included (featurehub-protocol.yaml 1.4.0, featurehub_edge.sdk_version.generations, conformance strategy-evaluation)"
     - version: 1.3.0
       changes:
         - "fhubWhenActive is withdrawn: FeatureHub will not go in this direction. algorithm.well_known_attributes is gone, and a strategy attribute named fhubWhenActive (in any case) has no special meaning: it is an ordinary attribute, matched against the context like any other. An SDK that implemented fhubWhenActive under 1.2.0 SHOULD remove it (its matcher, its clock handling and its tests); one that did not has nothing to do"
@@ -49,6 +59,10 @@ spec:
     - version: 1.0.0
       changes:
         - "First published version."
+  required_by: >-
+    featurehub-protocol.yaml featurehub_edge.sdk_version.generations: an SDK
+    that sends sdk_version=2 MUST evaluate strategies by this version (2.0.0
+    or later), SemVer ranges included
   related:
     encoding: featurehub-protocol.yaml (rollout_strategy JSON; context mapping)
     resolution: openfeature-resolution.yaml (SPLIT vs TARGETING_MATCH, DISABLED)
@@ -201,6 +215,16 @@ matchers:
       - "a date-time with Z or an offset is that instant, converted to UTC"
       - "a date-time without Z or an offset is UTC: never the machine's local time"
       - "a native date-time (a JavaScript Date, a Dart DateTime, ...) is its instant, in UTC"
+  regex:
+    description: >-
+      REGEX (for STRING, and DATE and DATETIME, which match as STRING) is a
+      search: the value, as a pattern, matches if it is found anywhere in the
+      supplied string, as JavaScript's String.match does. There is no
+      implied ^ or $: a pattern that must match the whole string says so
+      (^(nz|au)$). Java's String.matches anchors both ends and is wrong
+      here; use Pattern.compile(value).matcher(supplied).find(). The
+      configured value is always the pattern and the supplied value the
+      text, never the other way round. An invalid pattern never matches.
   STRING:
     prepare: {supplied: js_to_string, values: js_to_string each}
     EQUALS: any value equals supplied
@@ -210,30 +234,80 @@ matchers:
     INCLUDES: supplied contains any value
     EXCLUDES: supplied contains no value (true for no values)
     GREATER / GREATER_EQUALS / LESS / LESS_EQUALS: supplied compares so against any value (string_compare)
-    REGEX: any value, as a pattern, matches supplied
+    REGEX: any value, as a pattern, is found in supplied (matchers.regex)
 
   NUMBER:
     prepare:
-      supplied: "strict_number. If it is not a number the attribute does not match, whatever the conditional (NOT_EQUALS and EXCLUDES included)"
-      values: "strict_number each; values that are not numbers are ignored, as null values are (so NOT_EQUALS and EXCLUDES with no number values are true)"
+      supplied: "strict_number. If it is not a number the attribute does not match, whatever the conditional (NOT_EQUALS included)"
+      values: "strict_number each; values that are not numbers are ignored, as null values are (so NOT_EQUALS with no number values is true)"
+    compare: >-
+      As IEEE-754 double-precision numbers: each strict_number string is
+      read as the nearest double, so 2.50 equals 2.5, 1.0 equals 1, and
+      "0.10000000000000001" equals 0.1 (they are the same double), while
+      0.1 + 0.2 (0.30000000000000004) is not 0.3. Not exact decimal
+      arithmetic: in Java, compare doubles (or BigDecimal.valueOf(double)
+      with compareTo); new BigDecimal(double) and scale-sensitive
+      BigDecimal.equals give other answers.
     EQUALS: any value == supplied
     NOT_EQUALS: no value == supplied
     GREATER / GREATER_EQUALS / LESS / LESS_EQUALS: supplied compares so against any value (numerically)
     INCLUDES / EXCLUDES / STARTS_WITH / ENDS_WITH / REGEX: >-
-      as STRING, but on js_to_string(the supplied number) against the number
-      values stringified (so "100.0" is "100", which STARTS_WITH 1)
+      never match (EXCLUDES included), as BOOLEAN's other conditionals. 1.x
+      applied them to the number written as a string, which gave no useful
+      meaning (10 INCLUDES 1), and REGEX could only use patterns that were
+      themselves numbers. A user interface SHOULD NOT offer them for NUMBER
 
   SEMANTIC_VERSION:
-    prepare: {supplied: js_to_string, values: js_to_string each}
-    compare: >-
-      semver-compare (npm 1.0.0): split both on "."; for parts 1 to 3 compare
-      js_number(part) (a missing part is NaN): greater wins; a number beats
-      NaN; equal (or both NaN) continues; all three equal -> 0. Pre-release and
-      build suffixes are not understood ("1.2.3-beta" has a NaN third part).
-    EQUALS / INCLUDES: any value compares equal
-    NOT_EQUALS / EXCLUDES: any value compares unequal (ANY, not NONE - with two values this is almost always true)
-    GREATER / GREATER_EQUALS / LESS / LESS_EQUALS: supplied compares so against any value
+    version:
+      rule: >-
+        A version is SemVer 2.0.0 (https://semver.org):
+        MAJOR[.MINOR[.PATCH[-PRERELEASE][+BUILD]]], with an optional leading
+        "v". A missing MINOR or PATCH is 0 ("2" and "2.0" are 2.0.0); a
+        pre-release or build needs all three parts. Numeric parts, and
+        numeric pre-release identifiers, have no leading zeros. The whole
+        string must match, with no whitespace. Anything else is not a version:
+        "1.2.3.4", "01.2.3", "1.2.03", " 1.2.3", "1.2.x", "x.y" and "".
+      grammar: '^v?(0|[1-9]\d*)(\.(0|[1-9]\d*)(\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)?)?$'
+      precedence: >-
+        SemVer 2.0.0 section 11: major, minor and patch numerically; a
+        pre-release is lower than its release (1.2.3-beta < 1.2.3);
+        pre-release identifiers are compared one by one, numeric ones
+        numerically (beta.2 < beta.10), and a numeric identifier is lower
+        than an alphanumeric one; build metadata is ignored (1.2.3+b1 equals
+        1.2.3).
+    range: >-
+      A range is node-semver 7's range syntax with its default options (not
+      loose, includePrerelease false): comparators (<, <=, >, >=, =), joined
+      by spaces (AND) and || (OR); hyphen ranges (1.2.3 - 2.3.4); x-ranges
+      (1.x, 1.2.*, and partial versions: "1.2" is 1.2.x); tilde (~1.2.3)
+      and caret (^1.2.3). A pre-release version satisfies a range only if a
+      comparator in the same set names a pre-release of the same
+      MAJOR.MINOR.PATCH (so ^1.2.0 does not include 1.2.3-beta.1, and
+      >=1.2.3-beta.2 includes 1.2.3-beta.10 but not 2.0.0-rc.1).
+    prepare:
+      supplied: "js_to_string, then a version. If it is not a version the attribute does not match, whatever the conditional (NOT_EQUALS and EXCLUDES included)"
+      values: >-
+        js_to_string each. For EQUALS, NOT_EQUALS and the orderings each
+        value must be a version, and for INCLUDES and EXCLUDES a range;
+        others are ignored, as null values are (so NOT_EQUALS and EXCLUDES
+        with none left are true)
+    EQUALS: any value has the same precedence as supplied
+    NOT_EQUALS: no value has the same precedence as supplied
+    GREATER / GREATER_EQUALS / LESS / LESS_EQUALS: supplied compares so against any value (precedence)
+    INCLUDES: supplied satisfies any value, as a range
+    EXCLUDES: supplied satisfies no value, as a range
     STARTS_WITH / ENDS_WITH / REGEX: never match
+    note: >-
+      "1.2" is 1.2.0 as a version but 1.2.x as a range: EQUALS ["1.2"]
+      matches only 1.2.0, while INCLUDES ["1.2"] matches 1.2.0, 1.2.3 and
+      every other 1.2 release. A plain version is also a range ("1.2.3" is
+      =1.2.3), so INCLUDES ["1.2.3"] is EQUALS ["1.2.3"].
+    was: >-
+      1.x used semver-compare (npm 1.0.0): it split both on "." and compared
+      parts 1 to 3 as js_number, did not understand pre-releases, matched
+      NOT_EQUALS / EXCLUDES if ANY value was unequal, and made INCLUDES /
+      EXCLUDES the same as EQUALS / NOT_EQUALS. The fixture keeps that result
+      as `typescript`
 
   DATE:
     prepare:
@@ -282,16 +356,33 @@ matchers:
   matcher_vectors:   # selected from the fixture's `matchers` section
     - {type: STRING, conditional: GREATER, values: [a, b], supplied: A, result: false, shows: "code-unit ordering"}
     - {type: STRING, conditional: NOT_EQUALS, values: [], supplied: a, result: true}
+    - {type: STRING, conditional: NOT_EQUALS, values: [a, b], supplied: a, result: false, shows: "none of the values, not ANY unequal"}
+    - {type: STRING, conditional: REGEX, values: ["1"], supplied: "10", result: true, shows: "a search: no implied ^ or $"}
+    - {type: STRING, conditional: REGEX, values: ["^1$"], supplied: "10", result: false}
     - {type: STRING, conditional: EXCLUDES, values: [], supplied: a, result: true}
     - {type: NUMBER, conditional: EQUALS, values: [1, 2], supplied: "1.0", result: true}
     - {type: NUMBER, conditional: GREATER, values: [10], supplied: "12abc", result: false, shows: "not a number (TypeScript: true, parseInt prefix)"}
     - {type: NUMBER, conditional: EQUALS, values: [1000], supplied: "1e3", result: false, shows: "no exponents (TypeScript: true)"}
     - {type: NUMBER, conditional: EQUALS, values: ["1e3"], supplied: 1000, result: false, shows: "a value that is not a number is ignored (TypeScript: true)"}
-    - {type: NUMBER, conditional: STARTS_WITH, values: [1, 2], supplied: "100.0", result: true, shows: "string ops on the parsed number"}
+    - {type: NUMBER, conditional: STARTS_WITH, values: [1, 2], supplied: "100.0", result: false, shows: "never matches (1.x: true)"}
+    - {type: NUMBER, conditional: EXCLUDES, values: [1, 2], supplied: 0, result: false, shows: "never matches, EXCLUDES too (1.x: true)"}
+    - {type: NUMBER, conditional: EQUALS, values: ["2.50"], supplied: 2.5, result: true}
+    - {type: NUMBER, conditional: EQUALS, values: [0.1], supplied: "0.10000000000000001", result: true, shows: "doubles, not exact decimals"}
+    - {type: NUMBER, conditional: NOT_EQUALS, values: [0.1], supplied: "0.1", result: false}
+    - {type: NUMBER, conditional: EQUALS, values: [0.3], supplied: 0.30000000000000004, result: false}
     - {type: NUMBER, conditional: NOT_EQUALS, values: [1, 2], supplied: abc, result: false, shows: "not a number never matches (TypeScript: true, NaN)"}
     - {type: SEMANTIC_VERSION, conditional: EQUALS, values: ["1.2"], supplied: "1.2", result: true}
+    - {type: SEMANTIC_VERSION, conditional: EQUALS, values: ["2.0"], supplied: "2.0.0", result: true, shows: "a missing part is 0 (1.x: false)"}
     - {type: SEMANTIC_VERSION, conditional: EQUALS, values: ["1.2.3"], supplied: "1.2.3-beta", result: false}
-    - {type: SEMANTIC_VERSION, conditional: NOT_EQUALS, values: ["1.10.0", "1.2.0"], supplied: "1.10.0", result: true, shows: "ANY unequal"}
+    - {type: SEMANTIC_VERSION, conditional: GREATER, values: ["1.2"], supplied: "1.2.3-beta", result: true, shows: "pre-releases are understood (1.x: false)"}
+    - {type: SEMANTIC_VERSION, conditional: NOT_EQUALS, values: ["1.10.0", "1.2.0"], supplied: "1.10.0", result: false, shows: "none of the values (1.x: true, ANY unequal)"}
+    - {type: SEMANTIC_VERSION, conditional: NOT_EQUALS, values: ["1.2.3"], supplied: "x.y", result: false, shows: "not a version never matches"}
+    - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: ["^1.2.0"], supplied: "1.3.0", result: true}
+    - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: ["^1.2.0"], supplied: "1.2.3-beta.1", result: false, shows: "node-semver's pre-release rule"}
+    - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: [">=1.2.3-beta.2"], supplied: "1.2.3-beta.10", result: true}
+    - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: ["1.2"], supplied: "1.2.3", result: true, shows: "1.2 is 1.2.x as a range"}
+    - {type: SEMANTIC_VERSION, conditional: EQUALS, values: ["1.2"], supplied: "1.2.3", result: false, shows: "but 1.2.0 as a version"}
+    - {type: SEMANTIC_VERSION, conditional: EXCLUDES, values: ["1.x || >=3.0.0"], supplied: "2.0.0", result: true}
     - {type: DATE, conditional: EQUALS, values: ["2020-06-15"], supplied: "2020-06-15T23:30:00+10:00", result: true, shows: "converted to UTC first"}
     - {type: DATE, conditional: EQUALS, values: ["2020-06-15"], supplied: "2020-06-15T10:00:00Z", result: true}
     - {type: DATETIME, conditional: EQUALS, values: ["2019-01-01T01:01:01Z"], supplied: "2019-01-01T01:01:01.123Z", result: true, shows: "milliseconds dropped"}
@@ -332,14 +423,15 @@ golden_fixture:
       ids: "fv1 (200 users), a UUID and a non-ASCII id (100 users each)"
       check: "percentage_of(key, id) == value"
     matchers:
-      count: 5940
+      count: 8833
       case: {type: field type, conditional: conditional, values: list, supplied: "string | number | boolean", result: "bool, or \"throw\""}
       check: "the matcher for `type`, with an attribute {conditional, type, values, fieldName: \"f\"}, applied to `supplied`, gives `result`; a result of \"throw\" (TypeScript threw: an invalid regex, an invalid or IPv6 address or block) means the implementation MUST NOT match"
       typescript: >-
-        170 NUMBER cases also have a `typescript` field: TypeScript's result,
-        where it differs from `result` because of js_conversions.strict_number
-        (TypeScript parses "12abc", "1e3", "0x10", "-.5", " 3", "1,000",
-        "Infinity" and "abc" leniently). `result` is the one to check;
+        1,033 cases (442 NUMBER, 591 SEMANTIC_VERSION) also have a
+        `typescript` field: the TypeScript SDK's result (at the release the
+        fixture was captured from), where it differs from `result` because
+        of js_conversions.strict_number, NUMBER's string conditionals or
+        matchers.SEMANTIC_VERSION. `result` is the one to check;
         `typescript` is only a record and MUST NOT be reproduced.
       coverage: "all 7 field types x all 11 conditionals (77 combinations)"
     apply:
@@ -349,15 +441,22 @@ golden_fixture:
       scenarios: {"percentage only": 132, "percentage attributes": 104, "percentage with attributes": 100, "attributes only": 8, "number and ip": 5, "now": 2, "now before": 1, "now date-time": 3, "absent non-date attribute": 3, "attribute lists": 4, "percentage with attributes does not stack": 40, "session list": 20, "empty strategy first": 3}
       now: "the now scenarios compare an absent date with 2000-01-01, so their results do not depend on when they run"
   regenerate: >-
-    From the TypeScript SDK with the generator in featurehub-flutter-sdk,
-    featurehub-openfeatures-common/test/strategy/fixtures/generate.ts.txt: set
-    its FEATUREHUB_JS_CORE path to featurehub-javascript-sdk/packages/core,
-    bundle with esbuild (NODE_PATH=<packages/core>/node_modules esbuild
-    generate.ts --bundle --platform=node --format=esm --outfile=generate.mjs),
-    then run TZ=UTC node generate.mjs typescript_golden.json. Cases are only
-    ever appended, so regenerating keeps every earlier case in place. The
-    generator applies strict_number itself, recording TypeScript's result as
-    `typescript` where it differs.
+    With the generator in featurehub-flutter-sdk,
+    featurehub-openfeatures-common/test/strategy/fixtures/generate.ts.txt,
+    from the TypeScript SDK at commit 5c4cee5 (featurehub-javascript-sdk,
+    "Version 2.0 of SDK"): later TypeScript SDKs fix the bugs the fixture
+    records as `typescript`, so they do not reproduce it. Extract it (git
+    archive 5c4cee5 packages/core | tar -x -C <dir>) and set the
+    generator's FEATUREHUB_JS_CORE path to <dir>/packages/core; npm install
+    semver@7 esbuild into <deps>; bundle (NODE_PATH=<a packages/core
+    checkout>/node_modules:<deps>/node_modules esbuild generate.ts --bundle
+    --platform=node --format=esm --outfile=generate.mjs), then run TZ=UTC
+    node generate.mjs typescript_golden.json. Cases are only ever appended,
+    so regenerating keeps every earlier case in place. The generator
+    computes NUMBER and SEMANTIC_VERSION results itself, recording
+    TypeScript's result as `typescript` where it differs, and checks that
+    no strategy scenario depends on a NUMBER or SEMANTIC_VERSION result
+    that differs.
   reference_runner: featurehub-openfeatures-common/test/strategy/typescript_golden_test.dart
   known_typescript_bugs:   # fixture results implementations MUST NOT reproduce
     - scenario: "empty strategy first"
@@ -373,6 +472,19 @@ golden_fixture:
         exponents, hex and Infinity are numbers, and a value that is not a
         number (NaN) makes NOT_EQUALS and EXCLUDES true.
       correct: js_conversions.strict_number; the fixture's `result` already has it
+      runner: the reference runner checks `result` as for every other case
+    - scenario: "NUMBER string conditionals (2.0.0)"
+      typescript: >-
+        INCLUDES, EXCLUDES, STARTS_WITH, ENDS_WITH and REGEX are applied to
+        the number written as a string (10 INCLUDES 1 is true)
+      correct: they never match (matchers.NUMBER); the fixture's `result` has it
+      runner: the reference runner checks `result` as for every other case
+    - scenario: "SEMANTIC_VERSION (2.0.0)"
+      typescript: >-
+        semver-compare: no pre-releases, "2.0" is not 2.0.0, strings that are
+        not versions are compared anyway; NOT_EQUALS / EXCLUDES true if ANY
+        value is unequal; INCLUDES / EXCLUDES the same as EQUALS / NOT_EQUALS
+      correct: matchers.SEMANTIC_VERSION; the fixture's `result` has it
       runner: the reference runner checks `result` as for every other case
   gaps:   # behaviour the fixture does NOT exercise; test these yourself
     - "date-times without an offset: the fixture is generated with TZ=UTC, so it cannot tell UTC from local time; matchers.utc_vectors cover them, and SHOULD be run with the time zone set to one other than UTC"
