@@ -35,11 +35,10 @@ spec:
   name: featurehub-rollout-strategies
   version: 2.0.0
   status: >-
-    Implemented in Dart and in FeatureHub Edge (on main, after v1.10.1; not
-    yet released), except the 2.0.0 rules for lists and BOOLEAN
-    (algorithm.attributes_match: dropped elements, EVERY for NOT_EQUALS and
-    EXCLUDES; strict to_bool), which Dart does not implement yet (Edge:
-    featurehub-io/featurehub-saas#791). Conformance is the golden fixture
+    Implemented in Dart (featurehub-flutter-sdk PR #30) and in FeatureHub
+    Edge (featurehub PR #1464, for the 2.0.0 rules for lists and BOOLEAN:
+    featurehub-io/featurehub-saas#791); neither is released yet.
+    Conformance is the golden fixture
   changelog:
     - version: 2.0.0
       changes:
