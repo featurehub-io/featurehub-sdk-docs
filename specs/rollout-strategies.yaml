@@ -12,13 +12,15 @@
 #
 # NORMATIVE SOURCE: the golden fixture, not this prose. Every behaviour here is
 # what the FeatureHub TypeScript SDK does (packages/core src/strategy_matcher),
-# captured as 8,833 matcher cases, 425 strategy scenarios, 400 percentages and
+# captured as 9,493 matcher cases, 465 strategy scenarios, 400 percentages and
 # 15 hashes in fixtures/typescript_golden.json (next to this file, in
 # featurehub-sdk-docs). Where this text and the fixture disagree, the
 # fixture wins. The deliberate differences from TypeScript are NUMBER
 # (js_conversions.strict_number; its string conditionals never match) and
-# SEMANTIC_VERSION (SemVer 2.0.0 and node-semver ranges): the fixture records
-# this specification's result, and TypeScript's beside it. FeatureHub Edge evaluates server-evaluated keys with its own
+# SEMANTIC_VERSION (SemVer 2.0.0 and node-semver ranges), BOOLEAN (strict
+# to_bool) and supplied lists (algorithm.attributes_match: elements that do
+# not convert are dropped, NOT_EQUALS / EXCLUDES need every element): the
+# fixture records this specification's result, and TypeScript's beside it. FeatureHub Edge evaluates server-evaluated keys with its own
 # (Java) implementation; a difference between Edge and the fixture is a bug to
 # report, not something an SDK should copy.
 #
@@ -32,7 +34,12 @@
 spec:
   name: featurehub-rollout-strategies
   version: 2.0.0
-  status: "1.3.0 is implemented in Dart; 2.0.0 is not yet implemented by any SDK or by FeatureHub Edge. Conformance is the golden fixture"
+  status: >-
+    Implemented in Dart and in FeatureHub Edge (on main, after v1.10.1; not
+    yet released), except the 2.0.0 rules for lists and BOOLEAN
+    (algorithm.attributes_match: dropped elements, EVERY for NOT_EQUALS and
+    EXCLUDES; strict to_bool), which Dart does not implement yet (Edge:
+    featurehub-io/featurehub-saas#791). Conformance is the golden fixture
   changelog:
     - version: 2.0.0
       changes:
@@ -40,8 +47,11 @@ spec:
         - "matchers.SEMANTIC_VERSION is rewritten. A version is SemVer 2.0.0 (an optional leading v, and a missing minor or patch read as 0), ordered by SemVer precedence, so pre-releases are understood (1.2.3-beta < 1.2.3). A supplied value that is not a version never matches, and values that are not versions are ignored. NOT_EQUALS is \"no value is equal\", where 1.x said ANY value unequal (almost always true). INCLUDES / EXCLUDES now mean the supplied version satisfies any / none of the values as node-semver ranges (^1.2, ~1.2, >=1.0.0 <2.0.0, 1.x || >=3.0.0, 1.2.3 - 2.3.4), where 1.x made them the same as EQUALS / NOT_EQUALS"
         - "matchers.NUMBER: INCLUDES, EXCLUDES, STARTS_WITH, ENDS_WITH and REGEX never match (as BOOLEAN's other conditionals), where 1.x applied them to the number written as a string. EQUALS and the orderings compare IEEE-754 doubles: 2.50 equals 2.5, and 0.1 equals 0.1"
         - "REGEX is a search: the pattern may match anywhere in the supplied value, with no implied ^ or $ (matchers.regex). Unchanged from 1.x, which did not say so"
-        - "the golden fixture's new cases are appended (8,833 matcher cases, from 5,940). 338 earlier NUMBER and SEMANTIC_VERSION cases change their `result`; each carries TypeScript's result as `typescript` (1,033 cases in all, from 170). The generator is pinned to the TypeScript SDK release the fixture was captured from (golden_fixture.regenerate)"
-        - "an SDK conforming to 1.3.0 MUST change its NUMBER and SEMANTIC_VERSION matchers, and update its copy of the fixture"
+        - "algorithm.attributes_match: NOT_EQUALS and EXCLUDES match if EVERY supplied element matches (no element is excluded), where 1.x matched if ANY did, so roles = [admin, viewer] matched roles EXCLUDES [admin]. Each element is still judged by the type's own NOT_EQUALS / EXCLUDES matcher, so a conditional the type does not support still never matches. The other conditionals keep ANY"
+        - "algorithm.attributes_match: a supplied element that does not convert to the attribute's type (not a number, version, date-time, boolean or IPv4 address or block) is dropped, as if not supplied; an attribute with no elements left does not match, whatever the conditional, and is not given the DATE / DATETIME fallback to today / now. A single value gives the same result as before, except for BOOLEAN"
+        - "matchers.BOOLEAN: to_bool accepts only a boolean or \"true\" / \"false\" in any case; anything else is not a boolean (dropped if supplied, ignored among the values), where 1.x read anything but exactly \"true\" as false. 19 of the fixture's 440 BOOLEAN matcher cases change their result (golden_fixture.lists_and_boolean)"
+        - "the golden fixture's new cases are appended (9,493 matcher cases, from 5,940; 465 strategy scenarios, from 425). 338 earlier NUMBER and SEMANTIC_VERSION cases and 19 BOOLEAN cases change their `result`; each carries TypeScript's result as `typescript` (1,110 cases in all, from 170). The 40 list scenarios (\"lists ...\") record this specification's result, and 17 of them TypeScript's as `typescript`. The generator is pinned to the TypeScript SDK release the fixture was captured from (golden_fixture.regenerate)"
+        - "an SDK conforming to 1.3.0 MUST change its NUMBER, SEMANTIC_VERSION and BOOLEAN matchers and how it combines a list's elements, and update its copy of the fixture"
         - "part of the SDK wire generation 2: an SDK MUST NOT send sdk_version=2 to Edge unless it evaluates strategies by this version, SemVer ranges included (featurehub-protocol.yaml 1.4.0, featurehub_edge.sdk_version.generations, conformance strategy-evaluation)"
     - version: 1.3.0
       changes:
@@ -157,9 +167,46 @@ algorithm:
       - "supplied := context.get_attr(attr.fieldName)"
       - "if supplied is absent (or is an empty list and fieldName is \"now\", case-insensitive): for type DATE use [today as YYYY-MM-DD in UTC]; for DATETIME use [now as an ISO-8601 UTC date-time to the second, YYYY-MM-DDTHH:MM:SSZ]"
       - "if supplied is still absent: the attribute does not match"
-      - "a list: its non-null elements; a single value: [value]"
-      - "an empty list: the attribute does not match"
-      - "the attribute matches if ANY supplied element matches (matchers below)"
+      - "elements := a list's non-null elements; a single value: [value]"
+      - "each element is converted for the attribute's type (matchers.<type>.prepare.supplied); an element that does not convert (a NUMBER element that is not a strict_number, a SEMANTIC_VERSION one that is not a version, a DATE / DATETIME one that is not a date-time, a BOOLEAN one that is not a boolean, an IP_ADDRESS one that is not an IPv4 address or block) is dropped, as if the context had not supplied it. STRING elements always convert"
+      - "no elements left (an empty list, or none converted): the attribute does not match, whatever the conditional (NOT_EQUALS and EXCLUDES included). Dropped elements are not absence: the DATE / DATETIME fallback to today / now above applies only when the context lacks the attribute, never because its elements did not convert"
+      - "EQUALS, INCLUDES, STARTS_WITH, ENDS_WITH, REGEX and the orderings: the attribute matches if ANY element matches (matchers below)"
+      - "NOT_EQUALS and EXCLUDES: the attribute matches if EVERY element matches (matchers below): no element is one of the values / contains or satisfies one of them"
+    negation: >-
+      NOT_EQUALS and EXCLUDES ask that none of the user's values is excluded,
+      so they need every element, where the other conditionals need one.
+      Each element is still judged by the type's own NOT_EQUALS / EXCLUDES
+      matcher. Do not compute them as "not (any element matches EQUALS /
+      INCLUDES)": a conditional that never matches for a type (NUMBER
+      EXCLUDES, BOOLEAN with no values) would then always match. With
+      roles = [admin, viewer], roles EXCLUDES [admin] does not match: admin
+      is excluded, even though viewer is not.
+    was: >-
+      Before 2.0.0 (and in TypeScript) every conditional matched if ANY
+      element matched, so NOT_EQUALS and EXCLUDES matched a user with
+      more than one value whenever one of them was not excluded (almost
+      always), and an element that did not convert was not dropped but
+      failed (a NUMBER or SEMANTIC_VERSION element that did not convert never
+      matched; a BOOLEAN one was false)
+    vectors:   # the fixture's "lists ..." strategy scenarios cover the same ground
+      - {type: STRING, conditional: EXCLUDES, values: [admin], supplied: [admin, viewer], result: false, shows: "every element (1.x and TypeScript: true)"}
+      - {type: STRING, conditional: EXCLUDES, values: [admin], supplied: [viewer, editor], result: true}
+      - {type: STRING, conditional: NOT_EQUALS, values: [nz], supplied: [au, nz], result: false, shows: "every element (1.x and TypeScript: true)"}
+      - {type: STRING, conditional: EQUALS, values: [nz], supplied: [au, nz], result: true, shows: "any element"}
+      - {type: STRING, conditional: EXCLUDES, values: [admin], supplied: [], result: false, shows: "no elements never matches"}
+      - {type: NUMBER, conditional: EQUALS, values: [5], supplied: [abc, 5], result: true}
+      - {type: NUMBER, conditional: NOT_EQUALS, values: [5], supplied: [abc, 5], result: false}
+      - {type: NUMBER, conditional: NOT_EQUALS, values: [5], supplied: [abc, 6], result: true, shows: "abc is dropped"}
+      - {type: NUMBER, conditional: NOT_EQUALS, values: [5], supplied: [abc], result: false, shows: "nothing left to match"}
+      - {type: NUMBER, conditional: EXCLUDES, values: [5], supplied: [6, 7], result: false, shows: "a conditional the type does not support never matches, for lists too"}
+      - {type: SEMANTIC_VERSION, conditional: EXCLUDES, values: ["^1.0.0"], supplied: ["2.0.0", "1.5.0"], result: false}
+      - {type: SEMANTIC_VERSION, conditional: EXCLUDES, values: ["^1.0.0"], supplied: ["2.0.0", "x.y"], result: true, shows: "x.y is dropped"}
+      - {type: BOOLEAN, conditional: NOT_EQUALS, values: [true], supplied: [false, true], result: false}
+      - {type: BOOLEAN, conditional: NOT_EQUALS, values: [], supplied: [false], result: false, shows: "no values never matches, NOT_EQUALS too"}
+      - {type: DATE, conditional: EQUALS, values: ["2020-06-15"], supplied: [bogus], result: false, shows: "not replaced by today"}
+      - {type: DATE, conditional: NOT_EQUALS, values: ["2020-06-15"], supplied: [bogus, "2020-06-16"], result: true}
+      - {type: IP_ADDRESS, conditional: NOT_EQUALS, values: ["10.0.0.0/8"], supplied: ["192.168.1.1", "10.1.2.3"], result: false}
+      - {type: IP_ADDRESS, conditional: EXCLUDES, values: ["10.0.0.0/8"], supplied: ["::1", "192.168.1.1"], result: true, shows: "IPv6 is dropped"}
     note: >-
       TypeScript also skips an EQUALS attribute whose `values` is null when the
       context supplies an empty list; decoders that turn null values into an
@@ -200,7 +247,10 @@ js_conversions:
 # ---------------------------------------------------------------------------
 # For each type: how the supplied value and the attribute's `values` are
 # prepared, then what each conditional means. "any" = true if at least one
-# value satisfies it; null values are dropped first.
+# value satisfies it; null values are dropped first. "supplied" is ONE
+# element of what the context supplied: algorithm.attributes_match drops the
+# elements that do not convert and combines the rest (ANY, or EVERY for
+# NOT_EQUALS and EXCLUDES).
 matchers:
   iso_date_time:
     description: >-
@@ -238,7 +288,7 @@ matchers:
 
   NUMBER:
     prepare:
-      supplied: "strict_number. If it is not a number the attribute does not match, whatever the conditional (NOT_EQUALS included)"
+      supplied: "strict_number. An element that is not a number is dropped (algorithm.attributes_match), so an attribute with no number elements does not match, whatever the conditional (NOT_EQUALS included)"
       values: "strict_number each; values that are not numbers are ignored, as null values are (so NOT_EQUALS with no number values is true)"
     compare: >-
       As IEEE-754 double-precision numbers: each strict_number string is
@@ -285,7 +335,7 @@ matchers:
       MAJOR.MINOR.PATCH (so ^1.2.0 does not include 1.2.3-beta.1, and
       >=1.2.3-beta.2 includes 1.2.3-beta.10 but not 2.0.0-rc.1).
     prepare:
-      supplied: "js_to_string, then a version. If it is not a version the attribute does not match, whatever the conditional (NOT_EQUALS and EXCLUDES included)"
+      supplied: "js_to_string, then a version. An element that is not a version is dropped (algorithm.attributes_match), so an attribute with no version elements does not match, whatever the conditional (NOT_EQUALS and EXCLUDES included)"
       values: >-
         js_to_string each. For EQUALS, NOT_EQUALS and the orderings each
         value must be a version, and for INCLUDES and EXCLUDES a range;
@@ -317,7 +367,8 @@ matchers:
         date-time with an offset is converted to UTC, and a date-time without
         an offset is UTC (never the machine's local time). Then formatted as
         "YYYY-MM-DD" (UTC). Anything else (a number, "15/06/2020", "bogus",
-        "2020-06-15 10:00:00") -> no match.
+        "2020-06-15 10:00:00") is not a date-time, and the element is dropped
+        (algorithm.attributes_match); it is never replaced by today.
       values: js_to_string each, NOT normalised (they should already be YYYY-MM-DD)
     conditionals: as STRING, on those strings (so GREATER is lexicographic on ISO dates)
 
@@ -335,12 +386,16 @@ matchers:
 
   BOOLEAN:
     prepare:
-      to_bool: "a boolean as is; anything else true only if js_to_string gives exactly \"true\""
-      values: to_bool each; no values -> never matches
-      supplied: to_bool
+      to_bool: "a boolean as is, or a string that is \"true\" or \"false\" in any case, with nothing before or after it; anything else (\"yes\", \"1\", \" true\", a number, \"\") is not a boolean"
+      supplied: "to_bool. An element that is not a boolean is dropped (algorithm.attributes_match)"
+      values: "to_bool each; values that are not booleans are ignored, as null values are; none left -> never matches (NOT_EQUALS included)"
     EQUALS: supplied == the FIRST value (the rest are ignored)
     NOT_EQUALS: supplied != the first value
     others: never match
+    was: >-
+      Before 2.0.0 (and in TypeScript) anything but exactly "true" was false,
+      so "TRUE" was false and "yes", "x" or 1 matched EQUALS [false] and
+      NOT_EQUALS [true]; a value such as "x" counted as false too
 
   IP_ADDRESS:
     semantics: "IPv4 only, as the netmask npm package 2.0.2; IPv6 never matches"
@@ -351,7 +406,7 @@ matchers:
     EQUALS / INCLUDES: any value's block contains supplied
     NOT_EQUALS / EXCLUDES: no value's block contains supplied
     others: never match
-    invalid: "an invalid address or block, or an IPv6 address, never matches (TypeScript throws; implementations MUST NOT match and SHOULD NOT throw)"
+    invalid: "a supplied element that is not a valid IPv4 address or block (an IPv6 address included) is dropped (algorithm.attributes_match); an invalid block among the values never matches. TypeScript throws for both; implementations MUST NOT match on them and SHOULD NOT throw"
 
   matcher_vectors:   # selected from the fixture's `matchers` section
     - {type: STRING, conditional: GREATER, values: [a, b], supplied: A, result: false, shows: "code-unit ordering"}
@@ -387,7 +442,8 @@ matchers:
     - {type: DATE, conditional: EQUALS, values: ["2020-06-15"], supplied: "2020-06-15T10:00:00Z", result: true}
     - {type: DATETIME, conditional: EQUALS, values: ["2019-01-01T01:01:01Z"], supplied: "2019-01-01T01:01:01.123Z", result: true, shows: "milliseconds dropped"}
     - {type: DATETIME, conditional: EQUALS, values: ["2021-05-05T10:00:00Z", "2022-01-01T00:00:00Z"], supplied: "2021-05-05T10:00:00+02:00", result: false, shows: "that is 08:00Z"}
-    - {type: BOOLEAN, conditional: EQUALS, values: [false], supplied: x, result: true, shows: "non-true strings are false"}
+    - {type: BOOLEAN, conditional: EQUALS, values: [false], supplied: x, result: false, shows: "x is not a boolean (1.x and TypeScript: true, non-true strings were false)"}
+    - {type: BOOLEAN, conditional: EQUALS, values: [true], supplied: "TRUE", result: true, shows: "any case (1.x and TypeScript: false)"}
     - {type: BOOLEAN, conditional: GREATER, values: ["true"], supplied: "true", result: false}
     - {type: IP_ADDRESS, conditional: INCLUDES, values: ["10.0.0.0/8"], supplied: "0x0a.0.0.1", result: true, shows: "hex octet"}
     - {type: IP_ADDRESS, conditional: INCLUDES, values: ["10.0.0.0/8"], supplied: "010.0.0.1", result: false, shows: "010 is octal 8"}
@@ -423,22 +479,28 @@ golden_fixture:
       ids: "fv1 (200 users), a UUID and a non-ASCII id (100 users each)"
       check: "percentage_of(key, id) == value"
     matchers:
-      count: 8833
+      count: 9493
       case: {type: field type, conditional: conditional, values: list, supplied: "string | number | boolean", result: "bool, or \"throw\""}
       check: "the matcher for `type`, with an attribute {conditional, type, values, fieldName: \"f\"}, applied to `supplied`, gives `result`; a result of \"throw\" (TypeScript threw: an invalid regex, an invalid or IPv6 address or block) means the implementation MUST NOT match"
       typescript: >-
-        1,033 cases (442 NUMBER, 591 SEMANTIC_VERSION) also have a
-        `typescript` field: the TypeScript SDK's result (at the release the
+        1,110 cases (442 NUMBER, 591 SEMANTIC_VERSION, 77 BOOLEAN) also have
+        a `typescript` field: the TypeScript SDK's result (at the release the
         fixture was captured from), where it differs from `result` because
-        of js_conversions.strict_number, NUMBER's string conditionals or
-        matchers.SEMANTIC_VERSION. `result` is the one to check;
+        of js_conversions.strict_number, NUMBER's string conditionals,
+        matchers.SEMANTIC_VERSION or matchers.BOOLEAN. `result` is the one to check;
         `typescript` is only a record and MUST NOT be reproduced.
       coverage: "all 7 field types x all 11 conditionals (77 combinations)"
     apply:
-      count: 425
-      case: {name: string, strategies: "list of rollout_strategy", featureValueId: string, context: "map of attributes", matched: bool, value: any, strategyId: "string or null"}
+      count: 465
+      case: {name: string, strategies: "list of rollout_strategy", featureValueId: string, context: "map of attributes", matched: bool, value: any, strategyId: "string or null", typescript: "optional: {matched, value, strategyId}, or \"throw\""}
       check: "the algorithm, with a context whose default key is `session` if present else `userkey`, gives matched / value / strategyId"
-      scenarios: {"percentage only": 132, "percentage attributes": 104, "percentage with attributes": 100, "attributes only": 8, "number and ip": 5, "now": 2, "now before": 1, "now date-time": 3, "absent non-date attribute": 3, "attribute lists": 4, "percentage with attributes does not stack": 40, "session list": 20, "empty strategy first": 3}
+      typescript: >-
+        17 list scenarios also have a `typescript` field: TypeScript's
+        result, where algorithm.attributes_match differs (ANY for every
+        conditional, elements that do not convert not dropped), or "throw"
+        where TypeScript threw (an IPv6 or invalid address in a list). As for
+        matcher cases, only matched / value / strategyId are checked
+      scenarios: {"percentage only": 132, "percentage attributes": 104, "percentage with attributes": 100, "attributes only": 8, "number and ip": 5, "now": 2, "now before": 1, "now date-time": 3, "absent non-date attribute": 3, "attribute lists": 4, "percentage with attributes does not stack": 40, "session list": 20, "empty strategy first": 3, "lists STRING NOT_EQUALS": 4, "lists STRING EXCLUDES": 3, "lists STRING EQUALS": 2, "lists NUMBER NOT_EQUALS": 5, "lists NUMBER EQUALS": 2, "lists NUMBER EXCLUDES": 2, "lists SEMANTIC_VERSION EXCLUDES": 4, "lists BOOLEAN NOT_EQUALS": 4, "lists BOOLEAN EQUALS": 3, "lists BOOLEAN NOT_EQUALS no values": 1, "lists DATE EQUALS": 2, "lists DATE NOT_EQUALS": 3, "lists IP_ADDRESS NOT_EQUALS": 3, "lists IP_ADDRESS EXCLUDES": 2}
       now: "the now scenarios compare an absent date with 2000-01-01, so their results do not depend on when they run"
   regenerate: >-
     With the generator in featurehub-flutter-sdk,
@@ -448,15 +510,25 @@ golden_fixture:
     records as `typescript`, so they do not reproduce it. Extract it (git
     archive 5c4cee5 packages/core | tar -x -C <dir>) and set the
     generator's FEATUREHUB_JS_CORE path to <dir>/packages/core; npm install
-    semver@7 esbuild into <deps>; bundle (NODE_PATH=<a packages/core
+    semver@7 semver-compare@1 esbuild into <deps> (later packages/core
+    checkouts no longer carry semver-compare); bundle (NODE_PATH=<a packages/core
     checkout>/node_modules:<deps>/node_modules esbuild generate.ts --bundle
     --platform=node --format=esm --outfile=generate.mjs), then run TZ=UTC
     node generate.mjs typescript_golden.json. Cases are only ever appended,
     so regenerating keeps every earlier case in place. The generator
-    computes NUMBER and SEMANTIC_VERSION results itself, recording
-    TypeScript's result as `typescript` where it differs, and checks that
-    no strategy scenario depends on a NUMBER or SEMANTIC_VERSION result
-    that differs.
+    computes NUMBER, SEMANTIC_VERSION and BOOLEAN results itself, and
+    evaluates strategies with algorithm.attributes_match's rules (a
+    subclass of TypeScript's ApplyFeature), recording TypeScript's result
+    as `typescript` where it differs; it fails if any scenario before the
+    "lists ..." ones differs from TypeScript.
+  lists_and_boolean: >-
+    The 2.0.0 rules for lists and BOOLEAN (algorithm.attributes_match;
+    matchers.BOOLEAN) changed the `result` of 19 earlier BOOLEAN matcher
+    cases (a supplied or first value that is not "true" / "false" in any
+    case), which now carry TypeScript's as `typescript`, and added 660
+    matcher cases and the 40 "lists ..." strategy scenarios. Matcher cases
+    supply a single value, so lists are covered by the strategy scenarios
+    alone
   reference_runner: featurehub-openfeatures-common/test/strategy/typescript_golden_test.dart
   known_typescript_bugs:   # fixture results implementations MUST NOT reproduce
     - scenario: "empty strategy first"
@@ -485,6 +557,17 @@ golden_fixture:
         not versions are compared anyway; NOT_EQUALS / EXCLUDES true if ANY
         value is unequal; INCLUDES / EXCLUDES the same as EQUALS / NOT_EQUALS
       correct: matchers.SEMANTIC_VERSION; the fixture's `result` has it
+      runner: the reference runner checks `result` as for every other case
+    - scenario: "lists with NOT_EQUALS / EXCLUDES (2.0.0)"
+      typescript: >-
+        every conditional matches if ANY element matches, so an exclusion
+        matches when any one of the user's values is not excluded; an
+        element that does not convert fails instead of being dropped
+      correct: algorithm.attributes_match; the fixture's `result` has it
+      runner: the reference runner checks matched / value / strategyId as for every other scenario
+    - scenario: "BOOLEAN (2.0.0)"
+      typescript: anything but exactly "true" is false ("TRUE", "yes" and "x" included)
+      correct: matchers.BOOLEAN; the fixture's `result` has it
       runner: the reference runner checks `result` as for every other case
   gaps:   # behaviour the fixture does NOT exercise; test these yourself
     - "date-times without an offset: the fixture is generated with TZ=UTC, so it cannot tell UTC from local time; matchers.utc_vectors cover them, and SHOULD be run with the time zone set to one other than UTC"

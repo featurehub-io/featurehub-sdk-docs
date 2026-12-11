@@ -34,7 +34,7 @@ spec:
   name: featurehub-protocol
   version: 1.4.0
   sdk_version: 2
-  status: "1.3.1 is implemented in Dart; 1.4.0's strategy evaluation (rollout-strategies.yaml 2.0.0) is not yet implemented by any SDK"
+  status: implemented-in-dart
   changelog:
     - version: 1.4.0
       changes:
