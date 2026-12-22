@@ -15,9 +15,12 @@
 
 spec:
   name: featurehub-todo-server-tests
-  version: 1.0.0
+  version: 1.0.1
   status: implemented-in-dart
   changelog:
+    - version: 1.0.1
+      changes:
+        - "running.implementations: the .NET SDK has the suite"
     - version: 1.0.0
       changes:
         - "First published version: the todo API, the harness, the environment it needs, how a change is awaited, and the scenarios of the JavaScript SDK's todo-server tests"
@@ -204,3 +207,4 @@ running:
   implementations:
     - {sdk: JavaScript, where: "featurehub-javascript-sdk examples/todo-server-tests", form: "cucumber; tags @todo-api and @featurehub-only"}
     - {sdk: Dart, where: "featurehub-flutter-sdk featurehub-openfeatures-client-sdk/example", form: "package:test; tags todo-api and featurehub-only"}
+    - {sdk: .NET, where: "featurehub-dotnet-sdk TodoServerTests (the todo servers are ToDoWebApi and, with OpenFeature only, ToDoWebApiOpenFeature)", form: "NUnit; categories todo-api and featurehub-only"}
