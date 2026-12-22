@@ -35,9 +35,9 @@ spec:
   name: featurehub-rollout-strategies
   version: 2.0.0
   status: >-
-    Implemented in Dart (featurehub-flutter-sdk PR #30) and in FeatureHub
-    Edge (featurehub PR #1464, for the 2.0.0 rules for lists and BOOLEAN:
-    featurehub-io/featurehub-saas#791); neither is released yet.
+    Released in FeatureHub Edge (featurehub PR #1464, for the 2.0.0 rules for
+    lists and BOOLEAN: featurehub-io/featurehub-saas#791). Implemented in
+    Dart (featurehub-flutter-sdk PR #30), not released yet.
     Conformance is the golden fixture
   changelog:
     - version: 2.0.0
