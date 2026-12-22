@@ -1,11 +1,11 @@
 # FeatureHub feature stores: a machine-readable specification.
 #
 # A store keeps a copy of a repository's features outside it (browser
-# storage, Redis, ...) or supplies features of its own (a local YAML file),
+# storage, Redis, Memcache, ...) or supplies features of its own (a local YAML file),
 # so features exist before, or without, FeatureHub. This specifies the store
 # contract, how the repository treats store features, the shared on-disk /
-# in-Redis formats (so SDKs in different languages can share data), and how
-# stores pair with value interceptors.
+# in-Redis / in-Memcache formats (so SDKs in different languages can share
+# data), and how stores pair with value interceptors.
 #
 # Paths to code, tests and fixtures are in the Dart SDK repository,
 # https://github.com/featurehub-io/featurehub-flutter-sdk, unless another
@@ -23,13 +23,22 @@
 #                                                in feature-snapshot-protocol.yaml)
 # The local storage and Redis formats match the FeatureHub TypeScript SDK.
 #
+# The Memcache store's reference implementation is the Ruby SDK's,
+# https://github.com/featurehub-io/featurehub-ruby-sdk:
+#   lib/feature_hub/sdk/memcache_session_store.rb  (MemcacheSessionStore)
+#   spec/feature_hub/sdk/memcache_session_store_spec.rb
+#
 # MUST / SHOULD / MAY as in RFC 2119.
 
 spec:
   name: featurehub-feature-store
-  version: 1.1.0
-  status: implemented-in-dart
+  version: 1.2.0
+  status: implemented-in-dart, except memcache_store (implemented in Ruby 2.2.1, not in Dart)
   changelog:
+    - version: 1.2.0
+      changes:
+        - "memcache_store: new and optional; a server SDK in any language (Python, PHP, ...) may implement it. raw_feature_updates.sources gains memcache-store. An SDK without a Memcache store has nothing to do"
+        - "memcache_store is not the Redis store's layout on Memcache: features and SHA cannot be written together there, and either may be evicted, so there is one item and no stored SHA. Ruby SDKs before 2.2.1 used the Redis store's two keys; they are abandoned, not migrated"
     - version: 1.1.0
       changes:
         - "snapshot_store: a server SDK's snapshot store (in an SDK with separate client and server packages; a single-package SDK may build snapshots from its repository instead) is a feature store that supplies no features and follows the repository's raw feature updates to build snapshots (feature-snapshot-protocol.yaml server.snapshot_store); raw_feature_updates.sources gains snapshot-store"
@@ -123,6 +132,7 @@ raw_feature_updates:
       transports.
     local-session-store: the browser storage store
     redis-store: the Redis store
+    memcache-store: the Memcache store
     local-yaml-store: the YAML store
     snapshot-store: "the snapshot store (feature-snapshot-protocol.yaml server.snapshot_store); never seen, as it never notifies"
   events:
@@ -255,7 +265,190 @@ redis_store:
       later loads them. This store removes them.
 
 # ---------------------------------------------------------------------------
-# 6. YAML store and interceptor (local development)
+# 6. Memcache store (MemcacheSessionStore)
+# ---------------------------------------------------------------------------
+memcache_store:
+  optional: an SDK MAY provide it; one that does MUST follow this section, so that SDKs in different languages can share the item
+  platform: servers
+  source: memcache-store
+  purpose: >-
+    As the Redis store: several processes share one copy of an environment's
+    features; each starts with them, and receives updates other processes
+    write even if its own FeatureHub connection fails. The item is a cache:
+    Memcache may evict it, or restart empty, at any time, and FeatureHub
+    remains where the features come from.
+  differences_from_redis:
+    - "one item, not two: Memcache cannot change two items atomically, and evicts items separately. With a separate SHA item, a reader can take the new SHA with the old features (and not look again until the next change), and a surviving SHA hides that the features have gone"
+    - "no stored SHA: a reader computes it from the features it reads (featurehub-protocol.yaml encoding.sha)"
+    - "a compare-and-set (CAS) of the item takes the place of WATCH / MULTI / EXEC"
+    - "eviction is expected, so the store keeps known_features to write the whole set back"
+  item:
+    key: "<prefix>_<environmentId>_features"
+    prefix_default: featurehub
+    example: featurehub_a1b2c3_features
+    why_not_the_redis_key: >-
+      Ruby SDKs before 2.2.1 kept features in <prefix>_<environmentId>,
+      encoded for Ruby clients, with a second _sha item. The _features suffix
+      keeps those processes and these apart.
+    key_rules: >-
+      1 to 250 bytes, each printable ASCII (0x21 to 0x7E): Memcache allows no
+      whitespace or control characters. Do not hash or shorten a key that
+      breaks this, as another client would do it differently: refuse to
+      attach.
+    client_prefixes: >-
+      A namespace or key prefix set on the client (Dalli's namespace, PHP's
+      OPT_PREFIX_KEY, pymemcache's key_prefix) becomes part of the key: it
+      MUST be the same, or absent, in every process that shares the item,
+      and counts towards the 250 bytes.
+    value: "a JSON array of FeatureState JSON (featurehub-protocol.yaml encoding), UTF-8; [] is a set without features, which is not the same as no item"
+    value_example: '[{"id":"fv-pastry","key":"kwong-pastry","l":false,"version":2,"type":"STRING","value":"mango"}]'
+    value_rules:
+      - "MUST be stored as those bytes alone, uncompressed and with client flags 0. Client libraries serialise, compress and set flags in ways only they can read, some by default: turn that off for this item, whatever the defaults of a client the user supplies (clients, below)"
+      - "MUST keep every property of a FeatureState as it was, including ones the SDK does not know: the item is rewritten whole, so a dropped property is lost to every process. Watch for empty objects: decoded to a PHP associative array, {} is written back as []"
+      - "the order of the features means nothing; escaping of / and of non-ASCII characters is free"
+    expiry: "0 (never), given explicitly in case the client has a default expiry"
+    size: >-
+      Memcached's limit is 1 MB an item by default (its -I option); some
+      clients have a limit of their own. A set too large is not written: log
+      severe and give up, without retrying if the client identifies the
+      error. MUST NOT split the set over several items, or compress it.
+  servers: >-
+    With more than one Memcache server the client picks the server for a key,
+    and different libraries may pick differently. Processes using different
+    libraries MUST be given one server (or a proxy that picks), or each
+    library may keep an item of its own.
+  clients:   # what the item's rules take, in some libraries
+    requirements: "gets (a value with its CAS token), cas and add"
+    memcached_protocol:
+      read: "gets <key>"
+      create: "add <key> 0 0 <bytes>"
+      replace: "cas <key> 0 0 <bytes> <token>"
+    ruby_dalli:
+      read: "get_cas(key); a missing item is a nil value and token 0"
+      create: "add(key, json, 0, raw: true, compress: false)"
+      replace: "set_cas(key, json, token, 0, raw: true, compress: false)"
+      watch: "a token of 0 makes set_cas an unconditional set: use add when there is no item. Dalli's cas method yields before it writes, so only its result says whether the write was made"
+    python_pymemcache:
+      read: "gets(key); (None, None) if missing"
+      create: "add(key, json_bytes, expire=0, noreply=False)"
+      replace: "cas(key, json_bytes, token, expire=0, noreply=False); False if changed, None if gone"
+      watch: "add defaults to not waiting for a reply, and then always reports success. Use a client without a serde: a serde may set flags"
+    php_memcached:
+      read: "get($key, null, Memcached::GET_EXTENDED), which has value, cas and flags; false if missing"
+      create: "add($key, $json, 0)"
+      replace: "cas($token, $key, $json, 0)"
+      watch: "setOption(Memcached::OPT_COMPRESSION, false): compression is on by default, and other languages cannot read the result. A string is stored with flags 0. Decode the JSON to objects, not associative arrays (value_rules)"
+    verified: "reading an item and replacing it by CAS, a stale token refused, with Dalli, pymemcache and PHP's memcached extension sharing one item on memcached 1.6"
+  options:
+    prefix: featurehub
+    backoff: 500ms (wait before retrying a write)
+    retryUpdateCount: 10 (write attempts before giving up)
+    refreshInterval: 5 minutes (check for other processes' writes)
+    client: "a server address, or a client of the user's. The store closes only a client it created"
+  state:
+    last_sha: "the SHA of last_features; none at first"
+    last_features: "the features this store last read from Memcache or wrote there (none at first): what a full set's missing features are judged against"
+    known_features: >-
+      The features this process knows of, whether or not they reached
+      Memcache; null until it has a full set, from Memcache or elsewhere.
+      Used only to write an item that has gone.
+  attach:
+    refuse_when:   # log severe, don't attach; the SDK carries on without the store
+      - "no API key: the key is named by the environment"
+      - "a server-evaluated key: evaluated features for one context must not be shared"
+      - "the item's key breaks key_rules"
+      - "the client library is an optional dependency, and is not there"
+    then:
+      - run refresh
+      - "follow raw feature updates. The store does this itself: a user MUST NOT need to register it as a listener as well"
+      - every refreshInterval, run refresh
+    complete_when: "the first refresh is done, so stored features are available before the connection starts"
+    on_error: "Memcache out of reach: log it, and still follow updates, as it may come back"
+  read: >-
+    gets the item: the stored features and the CAS token. No item: no
+    features, no token. A value that is not a JSON array of objects: no
+    features, but keep the token, so that a write can replace it.
+  remember: "remember(features): last_sha = SHA(features); last_features = features; known_features = features"
+  refresh: >-
+    read. If there are no features (no item, or unreadable) change nothing:
+    do not notify an empty set, or write anything. Otherwise, if
+    SHA(stored) != last_sha, remember(stored) and notify(features, stored,
+    source = memcache-store). A stored [] is a set, and is notified.
+  serialisation: >-
+    All operations of a store run one at a time, and updates in the order the
+    repository received them: a deletion handled before the full set it
+    followed would leave the feature in Memcache. Do not hold the lock that
+    ensures this while notifying the repository.
+  on_update:   # events from other sources
+    FeaturesReceived:
+      - "removed: the ids in last_features that the set leaves out, worked out once, before the first attempt"
+      - known_features = the set
+      - write the set, removing removed
+    FeatureReceived:
+      - "if known_features is not null: known_features = merge(the feature, known_features, none)"
+      - write the feature (nothing removed)
+    FeatureDeleted:
+      - "removed: the stored features with that id (or, with no id, that key), worked out from what each attempt reads. A feature made again with the key has a new id and is kept"
+      - "if known_features is not null: take the same feature out of it"
+      - write no features, removing removed
+  write:   # given incoming features and the ids removed
+    steps:
+      - "repeat up to retryUpdateCount times, waiting backoff before each but the first:"
+      - "  read stored and token"
+      - "  if stored: to_write = merge(incoming, stored, removed)"
+      - "  if no stored: to_write = known_features; if that is null, done, with nothing written"
+      - "  if stored and SHA(stored) == SHA(to_write): remember(to_write); done"
+      - "  written = no token ? add(to_write) : cas(to_write, token)"
+      - "  if written: remember(to_write); done"
+      - "  otherwise (another process wrote, or the item went, in between; or an error) go round again, from the read"
+      - "after the last attempt, or if the set is too large: log severe and give up. last_sha and last_features stay as they were; known_features keeps the update"
+    merge: as redis_store.write.merge
+    must:
+      - "decide success by the client's answer to add / cas, and by nothing else"
+      - "never write unconditionally (set): it would undo another process's write"
+      - "never write a lone feature as the whole set: a process that starts later would take it for every feature, and be ready"
+      - "never raise a Memcache error to the application, or to the repository"
+  eviction: >-
+    The item is written again, whole, by the next update that any process
+    with known_features receives. A refresh that finds no item does not write
+    it: a process that has lost its FeatureHub connection may hold features
+    that have since been deleted. Until then a new process waits for
+    FeatureHub, and its first full set writes the item.
+  close: >-
+    Stop the refresh timer, stop following updates, end any backoff wait
+    early, and close the client if the store created it. connected is then
+    false. Closing twice is harmless.
+  runtimes:
+    forking_servers: >-
+      (Ruby Puma, Python Gunicorn or uWSGI with preloading.) A refresh timer
+      on a thread does not survive a fork, and two processes must not share a
+      client's connection. An SDK MUST restart them in the child, or document
+      that the store is created after the fork (as Ruby does).
+    process_per_request: >-
+      (PHP-FPM.) There is no timer: attach, once per request, is the refresh.
+      Nor should a request wait on another's write: a lower backoff and
+      retryUpdateCount are RECOMMENDED as defaults (such as 10ms and 3).
+      last_features is what attach read, so removals work as above.
+    async: "(Python asyncio.) Never block the event loop on Memcache; a queue with one worker keeps updates in order"
+  write_vectors:
+    notation: "features as id:version. last is last_features, known is known_features (null: no full set yet), stored is the item when the update is written (null: no item), writes is the item after (in any order), or none if nothing is written"
+    cases:
+      - {name: first-set, update: FeaturesReceived, incoming: ["ling:1", "orm:1"], last: [], known: null, stored: null, writes: ["ling:1", "orm:1"]}
+      - {name: unchanged-in-another-order, update: FeaturesReceived, incoming: ["orm:1", "ling:1"], last: ["ling:1", "orm:1"], known: ["ling:1", "orm:1"], stored: ["ling:1", "orm:1"], writes: none}
+      - {name: set-removes, update: FeaturesReceived, incoming: ["ling:1"], last: ["ling:1", "orm:1"], known: ["ling:1", "orm:1"], stored: ["ling:1", "orm:1"], writes: ["ling:1"]}
+      - {name: set-keeps-anothers-addition, update: FeaturesReceived, incoming: ["ling:2"], last: ["ling:1"], known: ["ling:1"], stored: ["ling:1", "tofu:1"], writes: ["ling:2", "tofu:1"]}
+      - {name: set-keeps-higher-versions, update: FeaturesReceived, incoming: ["ling:1", "orm:2"], last: ["ling:5", "orm:1"], known: ["ling:5", "orm:1"], stored: ["ling:5", "orm:1"], writes: ["ling:5", "orm:2"]}
+      - {name: empty-set, update: FeaturesReceived, incoming: [], last: ["ling:1"], known: ["ling:1"], stored: ["ling:1"], writes: []}
+      - {name: feature-after-anothers-write, update: FeatureReceived, incoming: ["tofu:1"], last: ["ling:1"], known: ["ling:1"], stored: ["ling:2"], writes: ["ling:2", "tofu:1"]}
+      - {name: older-feature, update: FeatureReceived, incoming: ["ling:1"], last: ["ling:2"], known: ["ling:2"], stored: ["ling:2"], writes: none}
+      - {name: feature-after-eviction, update: FeatureReceived, incoming: ["ling:2"], last: ["ling:1", "orm:1"], known: ["ling:1", "orm:1"], stored: null, writes: ["ling:2", "orm:1"]}
+      - {name: feature-without-a-full-set, update: FeatureReceived, incoming: ["ling:1"], last: [], known: null, stored: null, writes: none}
+      - {name: delete-after-anothers-write, update: FeatureDeleted, deleted: ling, last: ["ling:1", "orm:1"], known: ["ling:1", "orm:1"], stored: ["ling:1", "orm:1", "tofu:1"], writes: ["orm:1", "tofu:1"]}
+      - {name: delete-after-eviction, update: FeatureDeleted, deleted: ling, last: ["ling:1", "orm:1"], known: ["ling:1", "orm:1"], stored: null, writes: ["orm:1"]}
+      - {name: delete-unknown, update: FeatureDeleted, deleted: tofu, last: ["ling:1"], known: ["ling:1"], stored: ["ling:1"], writes: none}
+
+# ---------------------------------------------------------------------------
+# 7. YAML store and interceptor (local development)
 # ---------------------------------------------------------------------------
 yaml:
   platform: dart:io (reads local files); development and testing only
@@ -323,7 +516,7 @@ yaml:
       - "a feature keeps the type it was loaded with; an edit implying another type is converted to the original type"
 
 # ---------------------------------------------------------------------------
-# 7. Snapshot store (server SDKs)
+# 8. Snapshot store (server SDKs)
 # ---------------------------------------------------------------------------
 snapshot_store:
   platform: >-
@@ -342,7 +535,11 @@ snapshot_store:
   specified_in: feature-snapshot-protocol.yaml server.snapshot_store
 
 # ---------------------------------------------------------------------------
-# 8. Conformance checks (each is a test in the reference implementation)
+# 9. Conformance checks (each is a test in the reference implementation)
+#
+# The memcache-* checks apply to an SDK with a Memcache store. They are tests
+# in the Ruby SDK, but for memcache-contention and the write_vectors as listed,
+# which were run against it by hand.
 # ---------------------------------------------------------------------------
 conformance:
   - {id: own-source-ignored, check: "a store's own loaded features are not written back"}
@@ -355,6 +552,17 @@ conformance:
   - {id: redis-removals, check: "a full set that leaves out a feature this process last saw removes it, though no version changed; one that leaves out a feature another process added since keeps it; a deletion removes the feature even if another process wrote first, and leaves a feature made again with the same key (a new id)"}
   - {id: local-storage-per-context, check: "for a server-evaluated key, features stored for one context are not loaded by a start with another (it stays not ready), and after a context change features are stored for the new context"}
   - {id: redis-refuses, check: "no attach without an API key, or with a server-evaluated key"}
+  - {id: memcache-format, check: "read with a plain memcached connection, the item has flags 0 and is a JSON array of the features, even when large enough for the client to compress and with a client whose defaults serialise, compress and expire; no other item is written"}
+  - {id: memcache-refuses, check: "no attach without an API key, with a server-evaluated key, or with a prefix that breaks key_rules"}
+  - {id: memcache-attach, check: "stored features are in the repository when attach completes, and updates are followed with nothing else for the user to do; with Memcache out of reach attach does not fail, and later updates are written"}
+  - {id: memcache-merge, check: "memcache_store.write_vectors"}
+  - {id: memcache-lost-race, check: "another process's write, or an eviction, between the read and the add or cas: the store reads again, and both processes' features are in the item"}
+  - {id: memcache-contention, check: "several processes at once, each raising the version of a feature of its own: the item ends with every feature at its last version"}
+  - {id: memcache-eviction, check: "a refresh that finds no item notifies nothing; updates that could not be written while Memcache was down are in the item the next update writes"}
+  - {id: memcache-unreadable, check: "a value that is not a JSON array of objects is ignored at attach, and replaced by the next full set"}
+  - {id: memcache-gives-up, check: "after retryUpdateCount attempts the store logs and stops; a set the client reports as too large is tried once"}
+  - {id: memcache-order, check: "updates reach the store one at a time, in the order the repository received them"}
+  - {id: memcache-close, check: "after close updates are not written, a backoff wait ends early, and a client the user supplied stays open"}
   - {id: yaml-ids, check: "yaml.store.id_vectors"}
   - {id: yaml-pairing, check: "the store and interceptor together: values from the file, edits picked up, FeatureHub's features replacing the store's"}
   - {id: interceptor-unknown-key, check: "an interceptor matching a key with no feature resolves FLAG_NOT_FOUND"}
