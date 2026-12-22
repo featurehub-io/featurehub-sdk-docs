@@ -172,7 +172,9 @@ encoding:
       update rule compares versions; a value is resolved by its type). A
       decoder MUST still skip a feature without a version or a type, or with
       either null, as an invalid feature: it is not applied, and in a full
-      set its key counts as not in the set.
+      set its key counts as not in the set. FeatureHub never sends one
+      without an id, so a decoder MAY either skip such a feature or use it
+      (repository.update_rule_other_feature says how it compares).
     encoding_rules:
       - Encoders SHOULD omit `value`, `v`, `fp`, `environmentId` and `strategies` when null (the Dart encoder does).
       - Encoders MUST always write `id`, `key`, `version`, `type`, and SHOULD write `l` (it is optional; decoders treat it as false when absent or null).
@@ -472,7 +474,10 @@ polling_transport:
       a new one, whatever the mode and with an interval of 0 too: the
       application has asked again (for a custom transport, a
       contextChanged that threw has failed). This includes the context it starts
-      with, an empty one too. A provider's resolution is not such a
+      with, an empty one too. A store's features
+      are the context's own, so once there are some nothing has to wait; if
+      the source's request failed, asking again still makes a new one.
+      A provider's resolution is not such a
       request (providers.context_change.single_context: it does not ask the
       source again).
   errors: "logged; the next poll or refresh retries. With an interval of 0 there is none (interval.zero_polls_once), so only the application asking again does (context_changed.same_context)"
@@ -530,9 +535,10 @@ repository:
         removals included: they were for the previous context, and release()
         would put its values back. Comparing versions does not show this, as
         both contexts' features have the same ones. A store's full set
-        during a context change is not known to be the new context's: it
-        discards nothing, and the source's next set still counts as the
-        context change's, so is applied at once.
+        does the same: a store belongs to the one context there is, so its
+        features are that context's. The source's first full set after it
+        is applied at once too, as at the start (feature-store.yaml
+        store-features-do-not-start-catch-and-release).
       semantics:
         - apply each feature with the update rule below
         - remove every held feature whose key is not in the set (keys only asked for by code, with no feature, are kept)
@@ -1406,8 +1412,10 @@ featurehub_edge:
         event's id is not enough, as a later event's id is past the lost
         change. A browser's EventSource manages the id itself, so nothing is
         done there. An event with no data line is never dispatched by the SSE
-        standard, so there is nothing to do for one. An ack or bye with unreadable data changes nothing
-        (heartbeat). An event that can be read, but whose feature is not
+        standard, so most clients cannot see one, and need do nothing. A
+        client that reads the stream itself MAY treat it as unreadable, as
+        its id still counts. An ack or bye with unreadable data changes
+        nothing (heartbeat). An event that can be read, but whose feature is not
         valid (no version, say), is skipped as usual and its id is kept.
       no_new_updates: >-
         With a Last-Event-ID that is current, Edge does not send the features

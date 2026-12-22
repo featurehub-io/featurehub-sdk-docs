@@ -505,6 +505,10 @@ matchers:
     - {pattern: '^a{,2}$', supplied: "a{,2}", result: true, shows: "{,2} is literal"}
     - {pattern: 'a(?<=a)?', supplied: "a", result: false, shows: "a lookbehind cannot be repeated, so the pattern is not valid"}
     - {pattern: 'a(?=b)?', supplied: "a", result: true, shows: "a lookahead can"}
+    # these three may differ in an SDK that documents it (matchers.regex)
+    - {pattern: '^.$', supplied: "🍍", result: false, shows: ". is one UTF-16 unit, and an emoji is two"}
+    - {pattern: '^..$', supplied: "🍍", result: true, shows: "so two match it"}
+    - {pattern: '^[🍍]$', supplied: "🍍", result: false, shows: "in a class each unit is its own member"}
   invalid_date_vectors:   # not from the fixture. None is a date-time, so an element is dropped (NOT_EQUALS does not match either)
     not_date_times: ["2020-13-45", "2020-00-10", "2020-02-30", "2021-02-29", "2020-04-31", "2020-02-30T10:00:00Z", "2021-05-05T24:00:00Z", "2021-05-05T10:60:00Z", "2021-05-05T23:59:60Z", "2021-05-05T10:00:00+24:00", "2021-05-05T10:00:00+05:75", "2021-05-05T10:00:00+99:99"]
     date_times: ["2020-02-29", "2021-05-05T23:59:59Z", "2021-05-05T10:00:00+23:59"]
