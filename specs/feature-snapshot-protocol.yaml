@@ -49,9 +49,12 @@
 
 spec:
   name: feature-snapshot-protocol
-  version: 2.2.0
+  version: 2.2.1
   status: implemented-in-dart
   changelog:
+    - version: 2.2.1
+      changes:
+        - "server.snapshot_store.copy.on_update: a different lock at the same version replaces the feature held, and a delete is matched by key where there is no id (featurehub-protocol.yaml 1.7.0)"
     - version: 2.2.0
       changes:
         - "client.request.headers.If-None-Match: a context change forgets the stored ETag, as for FeatureHub Edge. Going back to a context whose features were the last fetched got a 304, which left the repository Stale"
@@ -427,8 +430,8 @@ server:
       what: "the features by id, as delivered: deep copies, strategies included"
       on_update:   # raw feature updates, from every source but its own
         FeaturesReceived: "replace the whole copy with the new set"
-        FeatureReceived: "apply featurehub-protocol.yaml repository.update_rule against the copy: ignore it if the held feature has a higher version, or the same version and the same value, v, id and type; otherwise replace (or add) it"
-        FeatureDeleted: "remove that id"
+        FeatureReceived: "apply featurehub-protocol.yaml repository.update_rule against the copy: ignore it if the held feature has a higher version, or the same version and the same value, v, lock (l), id and type; otherwise replace (or add) it"
+        FeatureDeleted: "remove that id; if the delete or the feature held has no id, the feature with its key (featurehub-protocol.yaml repository.notifications.deleteFeature)"
       other_stores: >-
         Updates from other stores (redis-store, local-yaml-store, ...) are
         followed like FeatureHub's: they are the repository's features too.

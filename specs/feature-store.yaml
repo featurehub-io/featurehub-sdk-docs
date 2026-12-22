@@ -32,7 +32,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.5.0
+  version: 1.5.1
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -41,6 +41,10 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.5.1
+      changes:
+        - "store.provider_lifecycle: a provider that is not ready in time keeps its stores, read-only or not, as it can still become ready (featurehub-protocol.yaml 1.7.0 providers.initialisation.after_a_timeout)"
+        - "same-version-replacement and read_only.repository.full_sets: a different lock is a change too (featurehub-protocol.yaml 1.7.0 repository.update_rule)"
     - version: 1.5.0
       changes:
         - "read_only.repository.full_sets: the shared store's full set replaces what the repository holds, whatever the versions and ids, so it wins over another store's, and a feature deleted and made again is replaced"
@@ -149,7 +153,7 @@ store:
   provider_lifecycle:
     - "the provider attaches its stores, in order, after registering its interceptors and before starting its connection, so stored features are available at once"
     - "a store's full set makes the repository ready; the provider's wait for readiness then returns at once, and a polling connection makes its first request in the background"
-    - "on shutdown, and when initialisation fails (not ready in time, or rejected), the provider closes its stores; except that a read-only one that is not ready in time keeps them (read_only.initialisation)"
+    - "the provider closes its stores on shutdown, and when initialisation fails for good (the connection was rejected, or its start failed). One that is only not ready in time keeps them, and its connection (featurehub-protocol.yaml providers.initialisation.after_a_timeout)"
 
 # ---------------------------------------------------------------------------
 # 2. Raw feature updates (what a store follows)
@@ -200,7 +204,7 @@ repository_rules:
   - id: same-version-replacement
     rule: >-
       An incoming feature replaces a held one at the same version if its
-      value, v, id or type differs (see featurehub-protocol.yaml
+      value, v, lock (l), id or type differs (see featurehub-protocol.yaml
       repository.update_rule), so FeatureHub's feature replaces a store's
       even when the store gave it the same version.
   - id: deletes-clear-held-updates
@@ -667,7 +671,7 @@ read_only:
       lacks are removed. Another store may hold a higher version, and a
       feature deleted and made again has a lower one. This includes the set
       notified again after another store's (configuration.needs). A feature
-      that is the same (version, value, v, id and type) is not a change.
+      that is the same (version, value, v, lock, id and type) is not a change.
     readiness: "ready with the first set read, a stored [] included. Until then not ready: flags resolve as PROVIDER_NOT_READY (openfeature-resolution.yaml) or to their defaults"
     connection_events: "none: there is no connection to fail or go stale"
     catch_and_release: "never takes effect, as only FeatureHub's first full set starts it (repository_rules store-features-do-not-start-catch-and-release)"
@@ -676,7 +680,7 @@ read_only:
     As featurehub-protocol.yaml providers.initialisation: attach reads the
     store once, so with features there the provider is ready at once. If there
     are none by the deadline it fails as any timeout does, but the stores MUST
-    be left attached and refreshing, unlike in store.provider_lifecycle, so
+    be left attached and refreshing, as in store.provider_lifecycle, so
     that the provider becomes ready when features appear: they are the only
     source. They are closed on shutdown. An SDK that reads on use
     (refresh.when) makes its first read when a feature is first used, or its

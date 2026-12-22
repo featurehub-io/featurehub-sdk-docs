@@ -32,9 +32,9 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.6.0
+  version: 1.7.0
   sdk_version: 2
-  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet"
+  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in JavaScript, not released yet"
   known_differences:   # accepted for now, with the version that corrects them
     - sdk: Ruby 2.3.0
       corrected_in: 3.0.0
@@ -45,6 +45,16 @@ spec:
         - "sdk_version=2 is not sent, so pollInterval is not read"
         - "contextSha is not sent when streaming"
   changelog:
+    - version: 1.7.0
+      changes:
+        - "providers.initialisation.after_a_timeout: a provider that is not ready in time keeps its connection and its stores, and becomes READY when features arrive. feature-store.yaml said it closed its stores"
+        - "providers.events: CONFIGURATION_CHANGED reports every applied change to a feature's version, value, lock, strategy (v), id or type, not only its version: a server-evaluated value can change with no new version"
+        - "repository.notifications.deleteFeature: a delete is of the feature with its id, so a late one does not remove another made since with the same key"
+        - "polling_transport.failed_refresh: a passive refresh that fails never fails the resolution that asked for it"
+        - "repository.update_rule: a feature whose lock alone differs, at the same version, replaces the one held. It was left out of the list, so a change of lock could be missed"
+        - "polling_transport.passive_polling.awaiting_features: reading a flag asks for a refresh while the current context's features have not arrived, whether through a provider or the SDK used directly. After a failed first request nothing asked again"
+        - "transport.one_connection: starting from several threads at once opens one connection, and none opens after close"
+        - "conformance: ready-after-timeout, value-changes-without-version, late-delete, failed-refresh, lock-only-change, passive-asks-again, one-connection"
     - version: 1.6.0
       changes:
         - "repository.update_rule: in a full set from the source, a feature with the same key as a held one and a different id is another feature (deleted and made again), and replaces it whatever the versions. It was rejected until its version passed the old one's. Single features are unchanged"
@@ -456,6 +466,18 @@ polling_transport:
       it, then uses the features held; the request carries on. Otherwise a
       server that accepts a request and never answers holds up every
       resolution.
+    awaiting_features: >-
+      While the current context's features have not arrived, reading a flag
+      MUST ask for a refresh as any other read does: when there are none yet
+      (the first request failed), and when a context change's request failed
+      and the previous context's are held. It asks at most once an interval,
+      and need not wait for the answer. This applies to an SDK used directly
+      as well as to a provider, and to reading a feature that is not held.
+      Only a read makes a passive client ask, so otherwise one failed request
+      would be the last. Where the OpenFeature SDK answers
+      PROVIDER_NOT_READY itself during initialisation, no read reaches the
+      provider, so an initialisation with no time limit asks again itself,
+      once an interval.
     failure_backoff: after a failed request, no unforced request until now + interval
     zero_interval: "refreshIfStale does nothing after the first request (interval.zero_polls_once)"
   context_changed:
@@ -479,7 +501,11 @@ polling_transport:
       the source's request failed, asking again still makes a new one.
       A provider's resolution is not such a
       request (providers.context_change.single_context: it does not ask the
-      source again).
+      source again, except as passive_polling.awaiting_features says).
+  failed_refresh: >-
+    A refreshIfStale that fails, a custom transport's included, is logged and
+    the features held are used. It MUST NOT fail the resolution that asked
+    for it, nor be left unhandled, which ends the process on some platforms.
   errors: "logged; the next poll or refresh retries. With an interval of 0 there is none (interval.zero_polls_once), so only the application asking again does (context_changed.same_context)"
 
 # ---------------------------------------------------------------------------
@@ -558,6 +584,12 @@ repository:
     deleteFeature:
       payload: one feature_state (only key/id needed)
       semantics: remove it (and, where catch-and-release is supported, any update for it held back)
+      which: >-
+        If both the delete and the feature held have an id, it is the same
+        feature only if the ids are equal: the same key with another id is a
+        feature made again since, which a late delete of the old one MUST NOT
+        remove. If either has no id, compare the keys. Held-back updates are
+        matched in the same way.
     bye:
       semantics: "readiness MUST NOT change, and nothing is broadcast: the connection is being re-established, and the features held are still the latest known (Ready stays Ready, Stale stays Stale; before any features it stays NotReady). Providers report nothing and do NOT report stale; the features arrive again on reconnection, as a full set"
     failure:
@@ -630,7 +662,8 @@ repository:
     listener_errors: a listener that throws is logged, and the other listeners are still told
   update_rule: >-
     Reject an incoming feature if the held one has a higher version, or the
-    same version and the same value, v, id and type. Otherwise replace it.
+    same version and the same value, v, lock (l), id and type. Otherwise
+    replace it.
     (Same-version replacement is needed because a server-evaluated feature
     changes value/v without a version change when the context changes, and
     a stored/local feature may differ in id or type.)
@@ -663,6 +696,14 @@ transport:
     built-in ones are FeatureHub streaming (SSE), FeatureHub polling, and the
     snapshot client (feature-snapshot-protocol.yaml client). A user-supplied factory
     replaces them.
+  one_connection: >-
+    A configuration has one connection, however many threads start it at the
+    same moment: a check and the creation it guards are one step (a lock, or
+    an equivalent). Once the configuration (or provider) is closed, nothing
+    opens another: not a read, not a context being built, and not a retry
+    that was waiting. (A transport closed on its own, with its configuration
+    still open, may make a context change's one request:
+    polling_transport.context_changed.)
   factory: "transportFactory(target: FeatureHubTransportTarget) -> FeatureHubTransport"
   target_fields:
     repository: the repository to notify
@@ -992,7 +1033,9 @@ providers:
         waitForReady. If they have not arrived by then, that resolution
         returns the code default with ERROR and PROVIDER_NOT_READY; the next
         resolution for the same context waits for them again (up to
-        waitForReady), without asking the source again; one for yet another
+        waitForReady), without asking the source again (except for passive
+        polling's refresh, at most once an interval:
+        polling_transport.passive_polling.awaiting_features); one for yet another
         context starts a new change.
       synchronous_resolution: >-
         Where resolutions are synchronous and cannot wait (Dart's client
@@ -1037,7 +1080,7 @@ providers:
         last features, with their usual reasons (for a provider that sends
         the context, only for the context they belong to:
         context_change.single_context.stopped_for_good).
-    - {on: "applied changes that alter a feature's version, or remove/add one", event: "CONFIGURATION_CHANGED with the changed keys"}
+    - {on: "applied changes that alter a feature's version, value, lock (l), strategy (v), id or type, or remove/add one", event: "CONFIGURATION_CHANGED with the changed keys. A server-evaluated value can change with no new version, as when a date strategy starts to match. An update that is not applied (update_rule) is not a change. Values that differ only because a context change's features have arrived are not reported: CONTEXT_CHANGED tells of those"}
     - on: "a client-side provider that sends the context: a context change's features arriving after the change timed out (waitForReady), so after CONTEXT_CHANGED"
       event: >-
         CONFIGURATION_CHANGED with the keys of every feature held, though
@@ -1057,6 +1100,15 @@ providers:
       after that, not during initialisation. Anything else at the deadline,
       including Stale only because a context change is in progress, is a
       timeout: ERROR (GENERAL), not PROVIDER_FATAL.
+    after_a_timeout: >-
+      The provider keeps its connection and its stores, which go on trying,
+      and becomes READY when the first features arrive (events). It closes
+      them on shutdown, and when initialisation fails for good: the
+      connection was rejected (PROVIDER_FATAL), or the transport's start
+      failed. Otherwise one 503 at start-up would leave every flag at its
+      default until the application set the provider again. With passive
+      polling a resolution asks for them
+      (polling_transport.passive_polling.awaiting_features).
     covers_start: >-
       The time starts before the transport's start (and a context change's
       first request) and includes it: a start that awaits its first request
@@ -1881,6 +1933,20 @@ conformance:
     check: "(where catch-and-release is supported) an update held back for one context, then a context change whose features have the same versions: the new context's values are resolved, and still are after release()"
   - id: late-context-features-event
     check: "(client-side providers) a context change times out and its features then arrive with the versions already held and other values: one CONFIGURATION_CHANGED with their keys. When they arrive in time there is none"
+  - id: ready-after-timeout
+    check: "a server that answers 503 until after waitForReady and then sends features: initialisation fails with GENERAL, then READY follows without the provider being set again, and flags resolve. Its stores are still attached. With passive polling, a resolution after the interval has passed is what leads to READY"
+  - id: lock-only-change
+    check: "a full set, and a single feature, with the version, value, v, id and type held and another lock: the feature is locked, and its listeners are told once"
+  - id: passive-asks-again
+    check: "passive polling and a server that answers 503 to the first request, then features: a flag read before the interval has passed makes no request, the first read after it makes one, and the flag then has its value. The same for a context change whose request failed, for a provider, and for the SDK used directly"
+  - id: one-connection
+    check: "(SDKs with threads) 20 threads start the same configuration at once: the server gets one connection, and it is closed by close. (Every SDK) after close, reading a flag, building a context and a retry that was waiting open none"
+  - id: failed-refresh
+    check: "passive polling with features held, and a transport whose refresh fails: a resolution gives the value held with its usual reason, and nothing is left unhandled"
+  - id: value-changes-without-version
+    check: "a full set with the versions already held, one feature's value and another's lock different, and no context change: one CONFIGURATION_CHANGED with those two keys, and none when the same set comes again"
+  - id: late-delete
+    check: "holding key ling-orm with id 2, a delete with key ling-orm and id 1 leaves it; one with id 2 removes it, and so does one with only the key"
   - id: same-context-asked-again
     check: "polling, server-evaluated key: a second request for the new context while the first is in flight completes only once its features are held; after a failed request, with an interval of 0, asking for the context again makes a request, and nothing else does"
   - id: bounded-waits

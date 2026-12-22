@@ -33,7 +33,7 @@
 
 spec:
   name: featurehub-rollout-strategies
-  version: 2.1.0
+  version: 2.1.1
   status: >-
     2.1.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Go, Swift, Java and Dart, not all released yet, and not in Edge. 2.0.0:
@@ -42,6 +42,10 @@ spec:
     Dart (featurehub-flutter-sdk PR #30), not released yet.
     Conformance is the golden fixture
   changelog:
+    - version: 2.1.1
+      changes:
+        - "matchers.IP_ADDRESS.invalid: with an invalid block among the values, NOT_EQUALS and EXCLUDES never match, and the others still match on the valid blocks, whatever the order. The text could be read either way; the fixture's cases have only an invalid value. mixed_ip_vectors cover it"
+        - "matchers.regex: an invalid pattern among several does not stop the others matching, whatever the order. mixed_regex_vectors cover it"
     - version: 2.1.0
       changes:
         - "matchers.iso_date_time.real: a string that fits the pattern but is not a real date, time or offset (2020-02-30, 24:00, +99:99) is not a date-time. TypeScript rolled some over to another day, and other parsers throw. invalid_date_vectors cover it"
@@ -290,7 +294,9 @@ matchers:
       configured value is always the pattern and the supplied value the
       text, never the other way round. An invalid pattern never matches.
       Patterns are JavaScript's, without flags; an SDK using another engine
-      has to translate them where that engine differs (regex_vectors). A
+      has to translate them where that engine differs (regex_vectors). An
+      invalid pattern among several values never stops the others matching,
+      whatever the order (mixed_regex_vectors). A
       valid pattern the engine cannot support never matches and raises no
       error (PCRE refuses a lookbehind of unlimited length, (?<=a+)). An
       SDK documents such limits, and any other known difference, such as
@@ -435,7 +441,7 @@ matchers:
     EQUALS / INCLUDES: any value's block contains supplied
     NOT_EQUALS / EXCLUDES: no value's block contains supplied
     others: never match
-    invalid: "a supplied element that is not a valid IPv4 address or block (an IPv6 address included) is dropped (algorithm.attributes_match); an invalid block among the values never matches. TypeScript throws for both; implementations MUST NOT match on them and SHOULD NOT throw"
+    invalid: "a supplied element that is not a valid IPv4 address or block (an IPv6 address included) is dropped (algorithm.attributes_match); an invalid block among the values contains nothing, so EQUALS and INCLUDES match on the other values, whatever the order; but with one, NOT_EQUALS and EXCLUDES never match, as an address cannot be said to be outside a block that cannot be read (mixed_ip_vectors). TypeScript throws for both; implementations MUST NOT match on them and SHOULD NOT throw"
 
   matcher_vectors:   # selected from the fixture's `matchers` section
     - {type: STRING, conditional: GREATER, values: [a, b], supplied: A, result: false, shows: "code-unit ordering"}
@@ -509,6 +515,16 @@ matchers:
     - {pattern: '^.$', supplied: "🍍", result: false, shows: ". is one UTF-16 unit, and an emoji is two"}
     - {pattern: '^..$', supplied: "🍍", result: true, shows: "so two match it"}
     - {pattern: '^[🍍]$', supplied: "🍍", result: false, shows: "in a class each unit is its own member"}
+  mixed_regex_vectors:   # not from the fixture. Conditional REGEX, each with the values in both orders
+    - {values: ["a++", "^orm$"], supplied: "orm", result: true}
+    - {values: ["(", "^orm$"], supplied: "orm", result: true}
+    - {values: ["[z-a]", "^orm$"], supplied: "ling", result: false}
+  mixed_ip_vectors:   # not from the fixture. Each with the values in both orders
+    - {conditional: EQUALS, values: ["2001:db8::/32", "10.0.0.0/8"], supplied: "10.1.1.1", result: true}
+    - {conditional: INCLUDES, values: ["10.0.0.0/33", "10.0.0.0/8"], supplied: "10.1.1.1", result: true}
+    - {conditional: EQUALS, values: ["2001:db8::/32", "10.0.0.0/8"], supplied: "8.8.8.8", result: false}
+    - {conditional: NOT_EQUALS, values: ["2001:db8::/32", "10.0.0.0/8"], supplied: "8.8.8.8", result: false}
+    - {conditional: EXCLUDES, values: ["10.0.0.0/33", "10.0.0.0/8"], supplied: "8.8.8.8", result: false}
   invalid_date_vectors:   # not from the fixture. None is a date-time, so an element is dropped (NOT_EQUALS does not match either)
     not_date_times: ["2020-13-45", "2020-00-10", "2020-02-30", "2021-02-29", "2020-04-31", "2020-02-30T10:00:00Z", "2021-05-05T24:00:00Z", "2021-05-05T10:60:00Z", "2021-05-05T23:59:60Z", "2021-05-05T10:00:00+24:00", "2021-05-05T10:00:00+05:75", "2021-05-05T10:00:00+99:99"]
     date_times: ["2020-02-29", "2021-05-05T23:59:59Z", "2021-05-05T10:00:00+23:59"]
