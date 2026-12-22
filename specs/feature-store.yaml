@@ -32,13 +32,46 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.2.0
-  status: implemented-in-dart, except memcache_store (implemented in Ruby 2.2.1, not in Dart)
+  version: 1.5.0
+  status: >-
+    1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
+    Java and Dart, not all released yet. The whole is
+    implemented-in-dart, except memcache_store (implemented in Ruby 2.3.0,
+    not in Dart). read_only is
+    implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
+    well as Dart
   changelog:
+    - version: 1.5.0
+      changes:
+        - "read_only.repository.full_sets: the shared store's full set replaces what the repository holds, whatever the versions and ids, so it wins over another store's, and a feature deleted and made again is replaced"
+        - "read_only.configuration.validation_errors: an API key with no environment id, and several API keys"
+        - "redis_store and memcache_store options.refreshInterval: it MUST be more than 0 in every mode, not only read_only"
+        - "redis_store and memcache_store attach.refuse_when: several API keys: one environment's item was given several environments' features"
+        - "repository_rules store-updates-tell-listeners: with catch-and-release on, a store's update that is applied at once tells the listeners as any applied update does"
+        - "snapshot store: it refuses any source that is sent the context (feature-snapshot-protocol.yaml 2.2.0)"
+        - "redis_store.on_update: says when a feature another process added is removed all the same. No behaviour changes"
+    - version: 1.4.0
+      changes:
+        - "read_only: new. Every SDK with a Redis or Memcache store MUST be able to run from that store alone: no FeatureHub connection, a configurable refresh interval (5 seconds by default) and no writes, as the PHP SDK does. FeatureStoreTarget gains readOnly"
+        - "store.provider_lifecycle: a read-only provider that is not ready in time leaves its stores attached"
+    - version: 1.3.0
+      changes:
+        - "redis_store.attach: the store follows raw feature updates before it connects to Redis or reads from it, and keeps what FeatureHub sends meanwhile (known_features) to write once connected. FeatureHub may answer first and, when streaming, sends its full set only once: a store that started to follow later missed it"
+        - "redis_store.attach: if FeatureHub's full set arrives before the stored features are read, they are not notified, as they would replace newer features"
+        - "redis_store.write: a lone feature is never written as the whole set. If Redis holds nothing, known_features (or else last_features) is written with the update, or nothing if there is neither; it was the incoming features alone. A sha whose features have gone no longer counts as nothing to write"
+        - "redis_store.refresh only reads, on reconnecting too: a store MUST NOT write back features that Redis has lost until FeatureHub sends an update"
+        - "redis_store.on_update: only updates from FeatureHub are written, not those of another store (a local YAML file, say), as the reference implementation already did"
+        - "memcache_store.attach: the store follows raw feature updates before its first refresh, as the Redis store does; it was after it, so FeatureHub's full set could be missed"
+        - "memcache_store.refresh_must_not_replace_newer: stored features do not replace those FeatureHub has sent since, or sent before the store's first read"
+        - "memcache_store.on_update: only updates from FeatureHub are written, not those of another store"
+        - "redis_store.write.undelivered and memcache_store.undelivered: last_sha is none after a write that merged in features the repository has not been given, so that the next refresh notifies them; they were skipped as already seen"
+        - "redis_store.refresh_must_not_replace_newer: as for Memcache; for both, a refresh keeps features whose write was given up"
+        - "raw_feature_updates.sources: Ruby's local-yaml is allowed for local-yaml-store"
+        - "redis_store.write_given_up and memcache_store.write_given_up: what a store remembers of a write it gave up, removals included: a feature FeatureHub has deleted does not come back at a refresh, and the next write removes it"
     - version: 1.2.0
       changes:
         - "memcache_store: new and optional; a server SDK in any language (Python, PHP, ...) may implement it. raw_feature_updates.sources gains memcache-store. An SDK without a Memcache store has nothing to do"
-        - "memcache_store is not the Redis store's layout on Memcache: features and SHA cannot be written together there, and either may be evicted, so there is one item and no stored SHA. Ruby SDKs before 2.2.1 used the Redis store's two keys; they are abandoned, not migrated"
+        - "memcache_store is not the Redis store's layout on Memcache: features and SHA cannot be written together there, and either may be evicted, so there is one item and no stored SHA. Ruby SDKs before 2.3.0 used the Redis store's two keys; they are abandoned, not migrated"
     - version: 1.1.0
       changes:
         - "snapshot_store: a server SDK's snapshot store (in an SDK with separate client and server packages; a single-package SDK may build snapshots from its repository instead) is a feature store that supplies no features and follows the repository's raw feature updates to build snapshots (feature-snapshot-protocol.yaml server.snapshot_store); raw_feature_updates.sources gains snapshot-store"
@@ -92,6 +125,7 @@ store:
     host: FeatureHub Edge URL, or null without a FeatureHub connection
     apiKey: FeatureHub API key, or null
     featuresUrl: your own server's features API, if the features come from there
+    readOnly: "true in read-only mode, when a shared store only reads (read_only); false otherwise"
     derived:
       connectsToFeatureHub: host and apiKey are both set
       clientEvaluated: "apiKey is set and contains '*'; false without an API key"
@@ -115,7 +149,7 @@ store:
   provider_lifecycle:
     - "the provider attaches its stores, in order, after registering its interceptors and before starting its connection, so stored features are available at once"
     - "a store's full set makes the repository ready; the provider's wait for readiness then returns at once, and a polling connection makes its first request in the background"
-    - "on shutdown, and when initialisation fails (not ready in time, or rejected), the provider closes its stores"
+    - "on shutdown, and when initialisation fails (not ready in time, or rejected), the provider closes its stores; except that a read-only one that is not ready in time keeps them (read_only.initialisation)"
 
 # ---------------------------------------------------------------------------
 # 2. Raw feature updates (what a store follows)
@@ -133,7 +167,9 @@ raw_feature_updates:
     local-session-store: the browser storage store
     redis-store: the Redis store
     memcache-store: the Memcache store
-    local-yaml-store: the YAML store
+    local-yaml-store: >-
+      the YAML store. Ruby's is named local-yaml, which it documents, and MAY
+      keep that name; a new implementation uses local-yaml-store
     snapshot-store: "the snapshot store (feature-snapshot-protocol.yaml server.snapshot_store); never seen, as it never notifies"
   events:
     FeaturesReceived: {fields: [features, source], meaning: "a complete set, replacing all previous features"}
@@ -170,6 +206,13 @@ repository_rules:
   - id: deletes-clear-held-updates
     only_with: catch_and_release
     rule: a delete also discards any update for that feature held back by catch-and-release
+  - id: store-updates-tell-listeners
+    only_with: catch_and_release
+    rule: >-
+      A store's update applied at once, as FeatureHub has not answered yet
+      (or never will: read_only), MUST tell the listeners for changed
+      features, as an update does with catch-and-release off. That nothing is
+      held back is not a reason to skip them.
 
 # ---------------------------------------------------------------------------
 # 4. Browser storage store (LocalSessionStore)
@@ -224,45 +267,129 @@ redis_store:
     prefix: featurehub
     backoff: 500ms (wait before retrying an interrupted write)
     retryUpdateCount: 10 (write attempts before giving up)
-    refreshInterval: 5 minutes (check for other processes' writes)
+    refreshInterval: 5 minutes (check for other processes' writes). It MUST be more than 0; anything else is a validation error, as it would read Redis without pause
+  state:
+    last_sha: "the SHA this store last read from Redis or wrote there; none at first, and none while the repository lacks something Redis has (write.undelivered)"
+    last_features: "the features this store last read from Redis (at attach or refresh) or wrote there: what a full set's missing features are judged against"
+    known_features: >-
+      The features this process has, whether or not they reached Redis: null
+      until there is a full set, from FeatureHub or loaded from Redis, then
+      kept up to date by each update, from the moment the store follows them.
+      Used to write what arrived before the store was
+      attached, and a set that Redis has lost.
   attach:
     refuse_when:   # log severe, don't attach
       - "no API key: the keys are named by the environment"
       - "a server-evaluated key: evaluated features for one context must not be shared"
+      - "several API keys (featurehub-protocol.yaml featurehub_edge.polling.several_api_keys): the keys here are for one environment, and other processes using it would load, and could remove, the others' features"
     then:
+      - "follow raw feature updates, before connecting to Redis. Until the store is connected an update only changes known_features"
+      - connect to Redis (if the store does this itself)
       - read the sha key; remember it as last_sha
-      - if set, read the features key and notify(features, them, source = redis-store); unreadable JSON is ignored
-      - follow raw feature updates
+      - "if set, read the features key and remember them as last_features; unreadable JSON is ignored. Unless known_features is set by then, known_features = them; notify(features, them, source = redis-store)"
+      - "if known_features was set before the store connected, handle it as a FeaturesReceived"
       - every refreshInterval, run refresh
-  refresh: "read the sha key; if set and different from last_sha, set last_sha and load the features as at attach"
+    why_follow_first: >-
+      Attaching may run beside FeatureHub's connection (in JavaScript a
+      store's constructor starts it in the background), so FeatureHub can
+      answer before Redis is connected. The repository does not repeat its
+      features to a new listener, and a streaming connection sends the full
+      set only once, so a store that follows later misses it, and then sees
+      only single updates.
+    on_error: >-
+      Redis out of reach: log it, and carry on without the store. It MUST NOT
+      end the process. A store that lets the application attach it again
+      SHOULD keep following updates meanwhile. Whatever FeatureHub sent
+      before the store was first read (known_features) is written as soon as
+      the store can be, not only with the next update: at the first read
+      that succeeds, which may be the next refresh; trying sooner is
+      optional. If only single features have arrived (known_features is
+      null) they are merged with what is stored, and not written if nothing
+      is.
+  refresh: >-
+    Read the sha key; if set and different from last_sha, set last_sha and
+    load the features (last_features, and notify). It only reads: if Redis
+    holds nothing it changes nothing (except the first successful read after
+    an attach that failed: attach.on_error). A process that has been disconnected
+    may hold features that have since been deleted, so what Redis has lost is
+    written by the next update from FeatureHub, never by a refresh, including
+    one made on reconnecting to Redis.
+  refresh_must_not_replace_newer: >-
+    A refresh MUST NOT take from the repository what FeatureHub has sent. If
+    an update from FeatureHub is waiting to be written, set only
+    last_features: the write finds whether anything is undelivered. If the
+    repository has had no full set yet (the update was a single feature),
+    refresh again as soon as that write is done, rather than after
+    refreshInterval: a starting process is waiting for these features. If
+    the store may still not have been told of an update by then, try again
+    shortly until it can load them (Python looks every 50ms). If a
+    write was given up, see write_given_up. Where the repository tells its
+    listeners of an update some time after it is made, allow for one the
+    store has not been told of yet.
+  write_given_up:
+    why: >-
+      After the last attempt the repository has an update that Redis does
+      not. Once another process writes, a refresh would undo it.
+    features: >-
+      Remember those that could not be written. A refresh notifies the stored
+      features merged with them. Forget one when Redis is found to have, or
+      is given, that version or newer, and when FeatureHub deletes it; forget
+      all of them when FeatureHub sends a full set.
+    removals: >-
+      Remember those that could not be removed (by a deletion, or by a full
+      set that left them out), with the version this process last saw: the
+      highest of last_features, of known_features before the update (a newer
+      version may itself not have been written, or the feature never have
+      been in last_features), and of what the write's own attempts read, as
+      they were to remove that too. Until
+      they are forgotten, a stored copy of that version or older counts as
+      not there: a refresh does not notify it, and the next write, whatever it
+      is for, leaves it out, which removes it. A newer copy has been made
+      again, and is kept. Forget one when FeatureHub sends it again, and all
+      of them after a write that succeeds, or finds nothing to change. A
+      deletion that has nothing of its own to remove MAY write to remove
+      these, or leave them to the next update.
   serialisation: all Redis operations for a store run one at a time, in order
-  on_update:   # events from other sources
+  on_update:   # events from FeatureHub: not this store's own, nor another store's (raw_feature_updates.sources)
     FeaturesReceived:
-      - "removed: the ids in last_features that the set leaves out (a feature another process added since this one last read is not in last_features, so it is kept)"
+      - known_features = the set
+      - "removed: the ids in last_features that the set leaves out (a feature another process added since this one last read is not in last_features, so it is kept). last_features is as it is when the write runs: a refresh made while the set was waiting counts as having read, so a feature added before that refresh is removed. The store cannot tell it from one FeatureHub has deleted, and it comes back when a process next writes it from FeatureHub"
       - write the incoming features, removing removed
     FeatureReceived:
+      - "if known_features is not null: known_features = merge(the feature, known_features, none)"
       - write the feature (nothing removed)
     FeatureDeleted:
+      - "if known_features is not null: take the same feature out of it"
       - "removed: the stored features with that id (or, with no id, that key): a feature made again with the key has a new id and is kept"
-      - if there are none, do nothing; otherwise write no features, removing removed
-  last_features: "the features this store last read from Redis (at attach or refresh) or wrote there: what a full set's missing features are judged against"
+      - "if Redis holds features and none are removed, do nothing; otherwise write no features, removing removed. With Redis empty this writes the rest (memcache_store.write_vectors delete-after-eviction)"
   write:   # optimistic locking; given incoming features and the ids removed
     steps:
       - "repeat up to retryUpdateCount times:"
       - "  WATCH <sha key>; read current sha; if it is set, read the stored features"
-      - "  to_write = incoming if Redis holds nothing, else merge(incoming, stored, removed)"
+      - "  base = stored; if Redis holds no features: known_features, else last_features; if both are null: UNWATCH; done, with nothing written"
+      - "  to_write = merge(incoming, base, removed)"
       - "  sha = SHA(to_write), computed by the store (featurehub-protocol.yaml encoding.sha)"
-      - "  if current == sha (nothing changes: ours are the same, or all older): UNWATCH; last_sha = sha; last_features = to_write; done"
+      - "  if there are stored features and current == sha (nothing changes: ours are the same, or all older): UNWATCH; last_sha = sha, or none (undelivered); last_features = to_write; done"
       - "  MULTI; SET <sha key> sha; SET <features key> JSON(to_write); EXEC"
-      - "  if EXEC succeeded: last_sha = sha; last_features = to_write; done"
+      - "  if EXEC succeeded: last_sha = sha, or none (undelivered); last_features = to_write; done"
       - "  else (another process wrote in between) wait backoff and try again"
       - "after the last attempt: log severe and give up"
     merge: "the stored features without the removed ids, then each incoming feature replacing an older copy (or added): by id, incoming wins only if strictly newer (a missing feature counts as version -1). A feature only in Redis, which another process wrote, is kept"
+    undelivered: >-
+      What is written, or found already there, may include features another
+      process wrote, which this process's repository has not been given (or
+      lack ones another process removed). If SHA(to_write) is not the SHA of
+      the features the repository has, set last_sha to none, so that the
+      next refresh notifies them. Otherwise a process without a FeatureHub
+      connection would keep the old values: the refresh would find its own
+      SHA and skip them.
+    must:
+      - "never write a lone feature as the whole set: a process that starts later would take it for every feature, and be ready"
     difference_from_typescript: >-
-      The TypeScript store writes a full set only when something in it is
-      newer, and skips a delete when another process has written since it
-      last read, so deleted features stay in Redis and a process that starts
-      later loads them. This store removes them.
+      The TypeScript store, before it followed this specification, wrote a full set only when something in it is
+      newer, and skipped a delete when another process had written since it
+      last read, so deleted features stayed in Redis and a process that
+      started later loaded them. This store removes them.
 
 # ---------------------------------------------------------------------------
 # 6. Memcache store (MemcacheSessionStore)
@@ -287,7 +414,7 @@ memcache_store:
     prefix_default: featurehub
     example: featurehub_a1b2c3_features
     why_not_the_redis_key: >-
-      Ruby SDKs before 2.2.1 kept features in <prefix>_<environmentId>,
+      Ruby SDKs before 2.3.0 kept features in <prefix>_<environmentId>,
       encoded for Ruby clients, with a second _sha item. The _features suffix
       keeps those processes and these apart.
     key_rules: >-
@@ -343,24 +470,25 @@ memcache_store:
     prefix: featurehub
     backoff: 500ms (wait before retrying a write)
     retryUpdateCount: 10 (write attempts before giving up)
-    refreshInterval: 5 minutes (check for other processes' writes)
+    refreshInterval: 5 minutes (check for other processes' writes). As redis_store.options, it MUST be more than 0
     client: "a server address, or a client of the user's. The store closes only a client it created"
   state:
-    last_sha: "the SHA of last_features; none at first"
+    last_sha: "the SHA of last_features; none at first, and none while the repository lacks something Memcache has (undelivered)"
     last_features: "the features this store last read from Memcache or wrote there (none at first): what a full set's missing features are judged against"
     known_features: >-
       The features this process knows of, whether or not they reached
-      Memcache; null until it has a full set, from Memcache or elsewhere.
+      Memcache; null until it has a full set, from Memcache or FeatureHub.
       Used only to write an item that has gone.
   attach:
     refuse_when:   # log severe, don't attach; the SDK carries on without the store
       - "no API key: the key is named by the environment"
       - "a server-evaluated key: evaluated features for one context must not be shared"
+      - "several API keys, as redis_store.attach.refuse_when"
       - "the item's key breaks key_rules"
       - "the client library is an optional dependency, and is not there"
     then:
+      - "follow raw feature updates, before connecting to Memcache or reading from it, for the reasons in redis_store.attach.why_follow_first. Updates that arrive meanwhile are handled after the refresh (serialisation). The store does this itself: a user MUST NOT need to register it as a listener as well"
       - run refresh
-      - "follow raw feature updates. The store does this itself: a user MUST NOT need to register it as a listener as well"
       - every refreshInterval, run refresh
     complete_when: "the first refresh is done, so stored features are available before the connection starts"
     on_error: "Memcache out of reach: log it, and still follow updates, as it may come back"
@@ -369,17 +497,34 @@ memcache_store:
     features, no token. A value that is not a JSON array of objects: no
     features, but keep the token, so that a write can replace it.
   remember: "remember(features): last_sha = SHA(features); last_features = features; known_features = features"
+  undelivered: >-
+    As redis_store.write.undelivered: after a write, or finding nothing to
+    write, remember sets last_sha to none if SHA(features) is not the SHA of
+    the features the repository has. Compare with the repository's features,
+    not known_features, which remember replaces.
   refresh: >-
     read. If there are no features (no item, or unreadable) change nothing:
     do not notify an empty set, or write anything. Otherwise, if
     SHA(stored) != last_sha, remember(stored) and notify(features, stored,
     source = memcache-store). A stored [] is a set, and is notified.
+  refresh_must_not_replace_newer: >-
+    What a refresh read MUST NOT replace features FeatureHub has sent since,
+    or, at attach, a full set it sent first: the stored set may be older, and
+    notifying it would remove features FeatureHub has just added. If an
+    update from FeatureHub is waiting to be handled when the read finishes,
+    do not notify or remember what was read: set only last_features, so that
+    a waiting full set still removes what it leaves out, and handle the
+    update. A store MAY read again instead, once the repository has settled
+    (as Ruby does). If the repository has had no full set yet, refresh again
+    as soon as the waiting write is done, as redis_store does. If a write
+    was given up, see write_given_up.
+  write_given_up: "as redis_store.write_given_up, for features and removals alike"
   serialisation: >-
     All operations of a store run one at a time, and updates in the order the
     repository received them: a deletion handled before the full set it
     followed would leave the feature in Memcache. Do not hold the lock that
     ensures this while notifying the repository.
-  on_update:   # events from other sources
+  on_update:   # events from FeatureHub: not this store's own, nor another store's (raw_feature_updates.sources)
     FeaturesReceived:
       - "removed: the ids in last_features that the set leaves out, worked out once, before the first attempt"
       - known_features = the set
@@ -396,7 +541,7 @@ memcache_store:
       - "repeat up to retryUpdateCount times, waiting backoff before each but the first:"
       - "  read stored and token"
       - "  if stored: to_write = merge(incoming, stored, removed)"
-      - "  if no stored: to_write = known_features; if that is null, done, with nothing written"
+      - "  if no stored: to_write = known_features, which has the update in it; if that is null, merge(incoming, last_features, removed), as redis_store.write does; if there are no last_features either, done, with nothing written"
       - "  if stored and SHA(stored) == SHA(to_write): remember(to_write); done"
       - "  written = no token ? add(to_write) : cas(to_write, token)"
       - "  if written: remember(to_write); done"
@@ -448,7 +593,98 @@ memcache_store:
       - {name: delete-unknown, update: FeatureDeleted, deleted: tofu, last: ["ling:1"], known: ["ling:1"], stored: ["ling:1"], writes: none}
 
 # ---------------------------------------------------------------------------
-# 7. YAML store and interceptor (local development)
+# 7. Read-only mode (features from a shared store, and no FeatureHub)
+# ---------------------------------------------------------------------------
+read_only:
+  applies_to: >-
+    Every SDK with a store that processes share (redis_store or
+    memcache_store) MUST support it, with each of them. An SDK without one,
+    and the browser storage, YAML and snapshot stores, have nothing to do.
+  summary: >-
+    The process gets its features from a shared store alone. It makes no
+    connection to FeatureHub, reads the store at the start and then every
+    refreshInterval, and never writes to it. Something else keeps the store
+    up to date (written_by).
+  why: >-
+    For a process that is short-lived or one of many (PHP requests, serverless
+    functions, workers), that is not allowed to reach FeatureHub, or whose
+    store credentials only allow reading.
+  reference_implementation: "the PHP SDK, https://github.com/featurehub-io/featurehub-php-sdk, which has no other mode: src/FeatureHubProvider.php, src/Store/RedisFeatureStore.php"
+  written_by: >-
+    At least one process with a FeatureHub connection and a store that is not
+    read-only, for the same environment, with the same prefix and the same
+    Redis or Memcache: an application using any SDK, or a process that does
+    only this (the PHP SDK's state-service). Documentation MUST say it is
+    needed.
+  configuration:
+    chosen: >-
+      Explicitly, for the whole configuration or provider: a constructor,
+      factory or option of the SDK's own naming, with "read only" in its name
+      or description. A missing host alone MUST NOT select it, as that is far
+      more likely to be a mistake (featurehub-protocol.yaml
+      providers.validation_errors). An SDK that has no FeatureHub connection
+      at all, such as PHP's, has no choice to offer.
+    needs:
+      - "apiKey: client-evaluated. It names the environment, as for any shared store, and is sent nowhere. In a server-side SDK FEATUREHUB_CLIENT_API_KEY supplies it if the code does not"
+      - "a shared store; interceptors and a YAML store MAY be added to it. Several shared stores are not specified"
+      - "the shared store is attached last, whatever order the application gives: another store's full set would remove its features, and it is only loaded again once its SHA changes. Where the application creates stores that attach themselves, so the SDK cannot order them (Ruby), the shared store instead notifies the features it last read again, from memory, as soon as another store notifies a full set"
+    ignored: "the host, FEATUREHUB_EDGE_URL, FEATUREHUB_SERVER_API_KEY (also when FEATUREHUB_CLIENT_API_KEY is set), the connection mode and FEATUREHUB_CONNECT_*: set or not, they neither select nor change anything"
+    validation_errors:   # nothing else supplies features, so these fail rather than being logged, as in providers.validation_errors
+      - no API key
+      - a server-evaluated key
+      - "several API keys"
+      - "an API key with no environment id (target.environmentId would be the placeholder, or empty): nothing writes to the store under it, so the process would never be ready"
+      - no shared store
+      - "a refreshInterval that is negative; or 0, unless the SDK reads on use (refresh.when), where it means before every resolution"
+    target: "FeatureStoreTarget gains readOnly (false by default), with host null; an SDK whose stores are not given a target tells them in some other way"
+  refresh:
+    interval: >-
+      The store's refreshInterval (in an SDK like PHP's, the provider's).
+      Configurable, and by default 5 seconds in this mode, not the 5 minutes
+      of a store that FeatureHub also feeds: here it is how long a change
+      takes to arrive.
+    when: "on a timer; or, where there is none (runtimes.process_per_request), when a feature is used and the interval has passed since the last attempt, successful or not"
+    steps:
+      - "Redis: GET the sha key; if it is absent, or is last_sha, done. Otherwise read the sha and features keys together (MGET), so that they belong together. An SDK MAY read both together every time. On a Redis Cluster MGET fails (CROSSSLOT), as the keys are in different slots: GET the sha, then the features. Writers there set the features first, so what is read is never older than its sha, and anything newer has a new sha for the next refresh to find"
+      - "Memcache: get the item, and compute its SHA"
+      - "features that are missing or unreadable (memcache_store.read; the same for Redis; a JSON null is unreadable, not an empty set): change nothing, and look again next time"
+      - "if the SHA is not last_sha: last_sha = the SHA read with them, and notify(features, them, source = the store's own)"
+    failure: "log it, keep the features held, and try again after refreshInterval, with a new connection if the client library has given up on the old one. Neither a failure nor a store that has lost its features makes a ready repository stale, failed or empty"
+  never_writes: >-
+    MUST NOT write, whatever happens, a notify by the application's own code
+    included: the store does not follow raw feature updates (except to notify
+    its own features again after another store's full set, where
+    configuration.needs allows that), so known_features, undelivered and write_given_up do not arise. It only
+    sends commands that read (Redis: GET, MGET and those that connect, not
+    WATCH or MULTI; Memcache: get or gets), so credentials that allow no
+    others work.
+  repository:
+    evaluation: "local, for each resolution's own context, as for any client-evaluated key; a context change needs nothing fetched"
+    full_sets: >-
+      The shared store is the only source, so its full set replaces what the
+      repository holds: each of its features, whatever the versions and ids
+      (not featurehub-protocol.yaml repository.update_rule), and features it
+      lacks are removed. Another store may hold a higher version, and a
+      feature deleted and made again has a lower one. This includes the set
+      notified again after another store's (configuration.needs). A feature
+      that is the same (version, value, v, id and type) is not a change.
+    readiness: "ready with the first set read, a stored [] included. Until then not ready: flags resolve as PROVIDER_NOT_READY (openfeature-resolution.yaml) or to their defaults"
+    connection_events: "none: there is no connection to fail or go stale"
+    catch_and_release: "never takes effect, as only FeatureHub's first full set starts it (repository_rules store-features-do-not-start-catch-and-release)"
+    feature_updates: "the feature updater (featurehub-protocol.yaml featurehub_edge.feature_updates) is not available from this configuration, as it has no host"
+  initialisation: >-
+    As featurehub-protocol.yaml providers.initialisation: attach reads the
+    store once, so with features there the provider is ready at once. If there
+    are none by the deadline it fails as any timeout does, but the stores MUST
+    be left attached and refreshing, unlike in store.provider_lifecycle, so
+    that the provider becomes ready when features appear: they are the only
+    source. They are closed on shutdown. An SDK that reads on use
+    (refresh.when) makes its first read when a feature is first used, or its
+    readiness asked for; with no initialisation to wait for, the deadline does
+    not apply to it.
+
+# ---------------------------------------------------------------------------
+# 8. YAML store and interceptor (local development)
 # ---------------------------------------------------------------------------
 yaml:
   platform: dart:io (reads local files); development and testing only
@@ -516,7 +752,7 @@ yaml:
       - "a feature keeps the type it was loaded with; an edit implying another type is converted to the original type"
 
 # ---------------------------------------------------------------------------
-# 8. Snapshot store (server SDKs)
+# 9. Snapshot store (server SDKs)
 # ---------------------------------------------------------------------------
 snapshot_store:
   platform: >-
@@ -535,7 +771,7 @@ snapshot_store:
   specified_in: feature-snapshot-protocol.yaml server.snapshot_store
 
 # ---------------------------------------------------------------------------
-# 9. Conformance checks (each is a test in the reference implementation)
+# 10. Conformance checks (each is a test in the reference implementation)
 #
 # The memcache-* checks apply to an SDK with a Memcache store. They are tests
 # in the Ruby SDK, but for memcache-contention and the write_vectors as listed,
@@ -550,11 +786,29 @@ conformance:
   - {id: redis-sha-compatible, check: "the stored sha matches the SHA algorithm's test vectors and the TypeScript implementation"}
   - {id: redis-merge, check: "a write after another process wrote keeps the higher version of each feature"}
   - {id: redis-removals, check: "a full set that leaves out a feature this process last saw removes it, though no version changed; one that leaves out a feature another process added since keeps it; a deletion removes the feature even if another process wrote first, and leaves a feature made again with the same key (a new id)"}
+  - {id: redis-follows-first, check: "a full set, an update and a deletion that arrive while the store is connecting to Redis are written once it has connected; the features Redis held do not replace that full set in the repository"}
+  - {id: redis-no-lone-feature, check: "a single update with Redis empty writes nothing if the store has seen no full set, and the whole set if it has"}
+  - {id: redis-refresh-only-reads, check: "a refresh, or a reconnection, that finds Redis empty writes nothing; the next full set writes it"}
+  - {id: redis-featurehub-only, check: "features another store supplied are not written to Redis"}
+  - {id: redis-unreachable, check: "with Redis out of reach at the start the failure is logged, and the process and its features from FeatureHub carry on"}
+  - {id: redis-undelivered, check: "a newer feature another process wrote, merged into this process's write or stored before FeatureHub answered with an older set, is in the repository after the next refresh, and is notified only once"}
+  - {id: redis-refresh-keeps-newer, check: "a refresh does not remove from the repository a feature from FeatureHub that is waiting to be written, or whose write was given up"}
+  - {id: redis-refresh-records-stored, check: "a full set from FeatureHub is waiting to be written when a refresh reads Redis, which has a feature another process added and the set leaves out: once the set is written the feature is gone from Redis"}
+  - {id: redis-single-update-first, check: "a single update that arrives before the stored features are loaded: the repository has the stored set and that feature once the store has started, without waiting for refreshInterval"}
+  - {id: redis-removal-given-up, check: "a deletion, or a full set that leaves a feature out, whose write was given up: after another process writes a set that still has the feature, a refresh does not bring it back and writes nothing, and the next update that is written removes it. It is kept if another process has stored a newer version, or if FeatureHub sends it again. Also with two writes given up: version 3 of the feature, then a full set that leaves it out. Another process's version 3 does not come back. Nor does a newer version that the given-up write itself read"}
   - {id: local-storage-per-context, check: "for a server-evaluated key, features stored for one context are not loaded by a start with another (it stays not ready), and after a context change features are stored for the new context"}
-  - {id: redis-refuses, check: "no attach without an API key, or with a server-evaluated key"}
+  - {id: redis-refuses, check: "no attach without an API key, with a server-evaluated key, or with several API keys; a refreshInterval of 0 or less is a validation error"}
+  - {id: store-updates-tell-listeners, only_with: catch_and_release, check: "with catch-and-release on and FeatureHub not having answered, a store's second full set changes a value: the listeners are told once"}
   - {id: memcache-format, check: "read with a plain memcached connection, the item has flags 0 and is a JSON array of the features, even when large enough for the client to compress and with a client whose defaults serialise, compress and expire; no other item is written"}
-  - {id: memcache-refuses, check: "no attach without an API key, with a server-evaluated key, or with a prefix that breaks key_rules"}
+  - {id: memcache-refuses, check: "no attach without an API key, with a server-evaluated key, with several API keys, or with a prefix that breaks key_rules; a refreshInterval of 0 or less is a validation error"}
   - {id: memcache-attach, check: "stored features are in the repository when attach completes, and updates are followed with nothing else for the user to do; with Memcache out of reach attach does not fail, and later updates are written"}
+  - {id: memcache-follows-first, check: "a full set FeatureHub sends while the store is attaching, before or during its first read, is written; the features Memcache held do not replace it in the repository, and those it leaves out are removed from the item"}
+  - {id: memcache-featurehub-only, check: "features another store supplied are not written to Memcache"}
+  - {id: memcache-undelivered, check: "as redis-undelivered"}
+  - {id: memcache-refresh-keeps-newer, check: "as redis-refresh-keeps-newer"}
+  - {id: memcache-refresh-records-stored, check: "as redis-refresh-records-stored"}
+  - {id: memcache-single-update-first, check: "as redis-single-update-first. As remember sets known_features after a write, it does not show whether the repository has had a full set: track that separately"}
+  - {id: memcache-removal-given-up, check: "as redis-removal-given-up"}
   - {id: memcache-merge, check: "memcache_store.write_vectors"}
   - {id: memcache-lost-race, check: "another process's write, or an eviction, between the read and the add or cas: the store reads again, and both processes' features are in the item"}
   - {id: memcache-contention, check: "several processes at once, each raising the version of a feature of its own: the item ends with every feature at its last version"}
@@ -563,6 +817,13 @@ conformance:
   - {id: memcache-gives-up, check: "after retryUpdateCount attempts the store logs and stops; a set the client reports as too large is tried once"}
   - {id: memcache-order, check: "updates reach the store one at a time, in the order the repository received them"}
   - {id: memcache-close, check: "after close updates are not written, a backoff wait ends early, and a client the user supplied stays open"}
+  - {id: read-only-loads, only_for: read_only.applies_to, check: "with features in the store the provider is ready after initialisation, flags resolve with their strategies evaluated here, and no request is made to FeatureHub, though FEATUREHUB_EDGE_URL is set"}
+  - {id: read-only-refreshes, only_for: read_only.applies_to, check: "with a short refreshInterval, features another process adds, changes and removes in the store reach the repository; an unchanged store notifies nothing; the default interval is 5 seconds"}
+  - {id: read-only-never-writes, only_for: read_only.applies_to, check: "with a Redis user allowed only +get, +mget and what connecting needs (or a Memcache client whose writes fail the test), reading works; a feature the application's own code gives the repository is not written, an empty store included"}
+  - {id: read-only-late, only_for: read_only.applies_to, check: "started with the store empty, and again with it out of reach: initialisation times out, and the provider becomes ready once features can be read"}
+  - {id: read-only-keeps, only_for: read_only.applies_to, check: "once ready, the store failing, being emptied or holding something unreadable (null included) leaves the features as they were, and later changes still arrive. Include stopping the real server for longer than its client goes on reconnecting (20 seconds, say) and starting it again: a client library may give up for good, which a fake store that fails does not show"}
+  - {id: read-only-refuses, only_for: read_only.applies_to, check: "read_only.configuration.validation_errors; and an apiKey and a store without a host, with read-only not asked for, is still an error"}
+  - {id: read-only-store-wins, only_for: read_only.applies_to, check: "another store notifies a full set with a higher version of a feature the shared store has: the shared store's value is resolved. A feature deleted and made again in the store (same key, new id, lower version) has its new value after the next refresh"}
   - {id: yaml-ids, check: "yaml.store.id_vectors"}
   - {id: yaml-pairing, check: "the store and interceptor together: values from the file, edits picked up, FeatureHub's features replacing the store's"}
   - {id: interceptor-unknown-key, check: "an interceptor matching a key with no feature resolves FLAG_NOT_FOUND"}

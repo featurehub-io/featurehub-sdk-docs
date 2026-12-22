@@ -33,13 +33,20 @@
 
 spec:
   name: featurehub-rollout-strategies
-  version: 2.0.0
+  version: 2.1.0
   status: >-
+    2.1.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
+    Go, Swift, Java and Dart, not all released yet, and not in Edge. 2.0.0:
     Released in FeatureHub Edge (featurehub PR #1464, for the 2.0.0 rules for
     lists and BOOLEAN: featurehub-io/featurehub-saas#791). Implemented in
     Dart (featurehub-flutter-sdk PR #30), not released yet.
     Conformance is the golden fixture
   changelog:
+    - version: 2.1.0
+      changes:
+        - "matchers.iso_date_time.real: a string that fits the pattern but is not a real date, time or offset (2020-02-30, 24:00, +99:99) is not a date-time. TypeScript rolled some over to another day, and other parsers throw. invalid_date_vectors cover it"
+        - "matchers.unknown: an attribute whose type is not known never matches, and never raises an error"
+        - "matchers.regex_vectors: patterns that other engines reject or read differently from JavaScript"
     - version: 2.0.0
       changes:
         - "EQUALS / NOT_EQUALS mean \"is one of the values\" / \"is none of the values\" for every type: the values are a set of candidates, never an array to compare with the supplied one. Unchanged for STRING, NUMBER, DATE, DATETIME and IP_ADDRESS; matcher_vectors now show STRING NOT_EQUALS with two values, which is false for either of them"
@@ -264,6 +271,14 @@ matchers:
       - "a date-time with Z or an offset is that instant, converted to UTC"
       - "a date-time without Z or an offset is UTC: never the machine's local time"
       - "a native date-time (a JavaScript Date, a Dart DateTime, ...) is its instant, in UTC"
+    real: >-
+      A string that fits the pattern MUST also be real: month 01 to 12, a day
+      that month has in that year, hour 00 to 23, minute and second 00 to 59
+      (no 24:00 and no leap second), and an offset of at most 23:59 with
+      minutes 00 to 59. Anything else is not a date-time: it is never rolled
+      over to another date, and never raises an error. Check the parts, as
+      parsers differ: JavaScript's Date reads 2020-02-30 as 1 March and
+      accepts 24:00, and PHP's accepts +24:00 and throws for +99:99.
   regex:
     description: >-
       REGEX (for STRING, and DATE and DATETIME, which match as STRING) is a
@@ -274,6 +289,21 @@ matchers:
       here; use Pattern.compile(value).matcher(supplied).find(). The
       configured value is always the pattern and the supplied value the
       text, never the other way round. An invalid pattern never matches.
+      Patterns are JavaScript's, without flags; an SDK using another engine
+      has to translate them where that engine differs (regex_vectors). A
+      valid pattern the engine cannot support never matches and raises no
+      error (PCRE refuses a lookbehind of unlimited length, (?<=a+)). An
+      SDK documents such limits, and any other known difference, such as
+      ^.$ matching one emoji where characters are not UTF-16 units.
+  unknown: >-
+    An attribute whose type is not one of those below (one FeatureHub adds
+    later, say, or none) never matches, whatever the conditional, and MUST
+    NOT raise an error: the feature's other strategies, and its default
+    value, still apply. The same goes for decoding: a decoder with a fixed
+    list of types MUST NOT take the feature for an invalid one because of
+    it, as a feature left out of a full set is removed. Test this from the
+    features' JSON, not by calling the matcher. An unknown conditional is
+    treated in the same way.
   STRING:
     prepare: {supplied: js_to_string, values: js_to_string each}
     EQUALS: any value equals supplied
@@ -448,6 +478,36 @@ matchers:
     - {type: IP_ADDRESS, conditional: INCLUDES, values: ["10.0.0.0/8"], supplied: "010.0.0.1", result: false, shows: "010 is octal 8"}
     - {type: IP_ADDRESS, conditional: INCLUDES, values: ["10.0.0.0/24", "192.168.0.0/16"], supplied: "192.168.0.0/24", result: true, shows: "a supplied block"}
 
+  regex_vectors:   # not from the fixture; STRING, REGEX. Run in JavaScript (Node)
+    - {pattern: '^[\w-\.]+$', supplied: "kwong-pastry.co", result: true, shows: "a hyphen after a class escape is itself, not a range"}
+    - {pattern: '^[\w-.]+$', supplied: "kwong-pastry.co", result: true, shows: "the same, with the dot not escaped"}
+    - {pattern: '^a\_b$', supplied: "a_b", result: true, shows: "an escaped character that needs no escape is itself"}
+    - {pattern: '^a[^]b$', supplied: "a\nb", result: true, shows: "[^] is any character, newlines included"}
+    - {pattern: '^\s$', supplied: "\u00a0", result: true, shows: "\\s includes the no-break space"}
+    - {pattern: '^\s$', supplied: "\ufeff", result: true, shows: "\\s includes the byte order mark"}
+    - {pattern: '^\s$', supplied: "\u0085", result: false, shows: "\\s does not include NEL, which other engines' does; so \\S matches it"}
+    - {pattern: '^a++$', supplied: "aa", result: false, shows: "a possessive quantifier is not valid in JavaScript, so it never matches"}
+    - {pattern: '^a{2}+$', supplied: "aa", result: false, shows: "nor is one after {2}"}
+    - {pattern: '(?i)ling', supplied: "LING", result: false, shows: "nor are inline flags"}
+    - {pattern: '[]', supplied: "a", result: false, shows: "an empty class never matches"}
+    - {pattern: '^[^\S\n]$', supplied: " ", result: true, shows: "a space is neither \\S nor a newline"}
+    - {pattern: '^[^\S\n]$', supplied: "\n", result: false, shows: "a newline is excluded"}
+    - {pattern: '^\Z$', supplied: "Z", result: true, shows: "\\Z is the letter Z"}
+    - {pattern: '^\a$', supplied: "a", result: true, shows: "\\a is the letter a"}
+    - {pattern: '^\h$', supplied: "h", result: true, shows: "\\h is the letter h"}
+    - {pattern: '^[\d-a-c]$', supplied: "-", result: true, shows: "a hyphen after a class escape is itself, and a-c after it is not a range"}
+    - {pattern: '^[\d-a-c]$', supplied: "b", result: false, shows: "so b is not in it"}
+    - {pattern: '^.$', supplied: "\r", result: false, shows: ". excludes a carriage return"}
+    - {pattern: '^.$', supplied: "\u2028", result: false, shows: ". excludes the line separator"}
+    - {pattern: '^\w$', supplied: "\u00e9", result: false, shows: "\\w is ASCII only"}
+    - {pattern: 'é\b', supplied: "\u00e9", result: false, shows: "\\b is ASCII only, so é has no word boundary"}
+    - {pattern: '^[a&&b]$', supplied: "&", result: true, shows: "&& in a class is ampersands, not an intersection"}
+    - {pattern: '^a{,2}$', supplied: "a{,2}", result: true, shows: "{,2} is literal"}
+    - {pattern: 'a(?<=a)?', supplied: "a", result: false, shows: "a lookbehind cannot be repeated, so the pattern is not valid"}
+    - {pattern: 'a(?=b)?', supplied: "a", result: true, shows: "a lookahead can"}
+  invalid_date_vectors:   # not from the fixture. None is a date-time, so an element is dropped (NOT_EQUALS does not match either)
+    not_date_times: ["2020-13-45", "2020-00-10", "2020-02-30", "2021-02-29", "2020-04-31", "2020-02-30T10:00:00Z", "2021-05-05T24:00:00Z", "2021-05-05T10:60:00Z", "2021-05-05T23:59:60Z", "2021-05-05T10:00:00+24:00", "2021-05-05T10:00:00+05:75", "2021-05-05T10:00:00+99:99"]
+    date_times: ["2020-02-29", "2021-05-05T23:59:59Z", "2021-05-05T10:00:00+23:59"]
   utc_vectors:   # not from the fixture (it is generated with TZ=UTC); run them in another time zone
     - {type: DATETIME, conditional: EQUALS, values: ["2021-05-05T10:00:00Z"], supplied: "2021-05-05T10:00:00", result: true, shows: "no offset is UTC, whatever the machine's time zone"}
     - {type: DATETIME, conditional: EQUALS, values: ["2021-05-05T10:00:00"], supplied: "2021-05-05T10:00:00Z", result: true, shows: "a value without an offset is UTC too"}

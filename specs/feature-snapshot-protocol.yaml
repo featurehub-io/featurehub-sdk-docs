@@ -49,9 +49,13 @@
 
 spec:
   name: feature-snapshot-protocol
-  version: 2.1.0
+  version: 2.2.0
   status: implemented-in-dart
   changelog:
+    - version: 2.2.0
+      changes:
+        - "client.request.headers.If-None-Match: a context change forgets the stored ETag, as for FeatureHub Edge. Going back to a context whose features were the last fetched got a 304, which left the repository Stale"
+        - "server.snapshot_store.attach.refuse_when: any source that is sent the context, a featuresUrl with sendContext included, not only a server-evaluated key: every client was given one context's features"
     - version: 2.1.0
       changes:
         - "fhubWhenActive and the ETag's clock part are withdrawn: FeatureHub will not go in this direction. encoding.clock_boundaries is gone, and encoding.etag is \"<sha>\" for every snapshot, with no _t<count> (encoding.etag.not_time_aware says what that leaves uncovered). server.snapshot_store no longer keeps clock boundaries or reads the clock once per request for the ETag, and the snapshot-clock-once, snapshot-etag-clock and conditional-304-clock checks are removed. A context key named fhubWhenActive is no longer dropped from encoding.snapshot_sha's header (featurehub-protocol.yaml 1.3.0). An SDK that implemented the 2.0.0 clock part SHOULD remove it (the boundaries, the count in the ETag, the once-per-request clock and their tests), as SHOULD one that implemented fhubWhenActive (rollout-strategies.yaml 1.3.0)"
@@ -403,9 +407,14 @@ server:
     source: "snapshot-store (it never notifies the repository, so nothing of its own comes back to it)"
     attach:
       refuse_when: >-
-        A server-evaluated key (target.apiKey without '*'): log severe and do
-        not attach, as the Redis store does (api_key_requirement). It then
-        has no features, so every request gets 503.
+        The features are evaluated for one context before they arrive: a
+        server-evaluated key (target.apiKey without '*'), or a source that
+        is sent the context with no key at all (a featuresUrl or transport
+        with sendContext; featurehub-protocol.yaml
+        providers.local_evaluation_rule). Every client would get that
+        context's values. Log severe and do not attach, as the Redis store
+        does (api_key_requirement). It then has no features, so every request
+        gets 503.
       steps:
         - "seed its copy with the features the repository already holds: a store attached before it (Redis, say) may have loaded some, and those updates came before it subscribed. A seed with features makes it ready"
         - subscribe to the repository's raw feature updates
@@ -546,7 +555,7 @@ client:
     headers:
       Accept: application/json
       "<custom headers>": from configuration.headers
-      If-None-Match: 'the stored ETag, only if it was stored for exactly this request URL; otherwise omitted'
+      If-None-Match: 'the stored ETag, only if it was stored for exactly this request URL and the context has not changed since; otherwise omitted. A context change forgets it: the repository is then Stale, and only a full set, not a 304, makes it Ready (featurehub-protocol.yaml repository.readiness)'
       precedence: "when the client sends an If-None-Match (it has an ETag for this URL), it replaces a custom header of the same name"
     freshness:
       description: >-
@@ -616,6 +625,10 @@ conformance:
     check: "a request with If-None-Match equal to the ETag (alone, as W/\"...\", or in a comma list) gets 304; another tag gets 200; an ETag from another context gets 200"
   - id: client-if-none-match-per-url
     check: "after a context change the first request carries no If-None-Match"
+  - id: client-etag-context-change
+    check: "context A loads, the request for B fails, then back to A: the request has no If-None-Match, and the repository is Ready with A's features"
+  - id: store-refuses-sent-context
+    check: "a store attached to a configuration whose features come from a featuresUrl with sendContext true refuses to attach, and requests get 503; with sendContext false it attaches"
   - id: client-no-sha
     check: "a 200 with no ETag header and no sha in the body loads the features and stores no ETag; the next request carries no If-None-Match"
   - id: client-discards-stale-context

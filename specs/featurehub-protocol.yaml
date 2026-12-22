@@ -32,10 +32,37 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.4.0
+  version: 1.6.0
   sdk_version: 2
-  status: implemented-in-dart
+  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet"
+  known_differences:   # accepted for now, with the version that corrects them
+    - sdk: Ruby 2.3.0
+      corrected_in: 3.0.0
+      issue: https://github.com/featurehub-io/featurehub-ruby-sdk/issues/83
+      differences:
+        - "a server-evaluated key with default streaming logs an error at startup, and raises only when a context with attributes is built"
+        - "use_polling_edge_service accepts intervals under 5 seconds"
+        - "sdk_version=2 is not sent, so pollInterval is not read"
+        - "contextSha is not sent when streaming"
   changelog:
+    - version: 1.6.0
+      changes:
+        - "repository.update_rule: in a full set from the source, a feature with the same key as a held one and a different id is another feature (deleted and made again), and replaces it whatever the versions. It was rejected until its version passed the old one's. Single features are unchanged"
+        - "repository.notifications.features.context_change_discards_held: a context change's full set discards every update catch-and-release held back before it"
+        - "featurehub_edge.streaming.last_event_id.unreadable_events: after a features, feature or delete_feature event that cannot be read, an SSE client keeps no last event id until the next full set, so a reconnection gets every feature again"
+        - "providers.events: a client-side provider reports CONFIGURATION_CHANGED when a context change's features arrive after the change has timed out, though no version changed"
+        - "polling_transport.errors and interval.zero_polls_once: with an interval of 0 nothing is retried by itself, a context change's request included; asking for a context again, when its request has failed, makes a new request (context_changed.same_context)"
+        - "polling_transport.context_changed.same_context: asking for the context whose request is in flight waits for that request; it MUST NOT return at once"
+        - "providers.initialisation.covers_start and polling_transport.passive_polling.bounded_wait: waitForReady covers the transport's start, and a resolution waits no longer than that for a passive refresh"
+        - "featurehub_edge.polling.several_api_keys: not with a Redis or Memcache store (feature-store.yaml)"
+        - "conformance: recreated-feature, context-change-discards-held, streaming-unreadable-event, late-context-features-event, same-context-asked-again, bounded-waits"
+    - version: 1.5.0
+      changes:
+        - "providers.source_selection and validation_errors: read-only mode, chosen explicitly: a client-evaluated apiKey and a shared store, with no host and no transport (feature-store.yaml read_only). For SDKs with a Redis or Memcache store"
+    - version: 1.4.1
+      changes:
+        - "featurehub_edge.polling.edge_api: the extract is of Edge OpenAPI 1.1.10, the version these fields were published in (there is no 1.2.0, which earlier versions of this document named). sdk_version is an integer there, not a string, which makes no difference to the request, and its StrategyAttributeWellKnownNames does not list fhubWhenActive. No behaviour changes"
+        - "featurehub_edge.streaming.server_evaluated.sdk_status: the .NET SDK supports server-evaluated keys over streaming"
     - version: 1.4.0
       changes:
         - "featurehub_edge.sdk_version.generations: generation 2 now includes strategy evaluation. An SDK MUST NOT send sdk_version=2 unless it evaluates rollout strategies by rollout-strategies.yaml 2.0.0: SemVer 2.0.0 versions and node-semver ranges (SEMANTIC_VERSION INCLUDES / EXCLUDES), \"none of the values\" for NOT_EQUALS, NUMBER's string conditionals never matching, NUMBER compared as doubles, and REGEX as a search. Strategy values are part of the responses an SDK relies on, so FeatureHub can use the generation to know whether a client understands a range. An SDK that already sends 2 MUST implement it, or go back to not sending sdk_version until it does"
@@ -61,7 +88,7 @@ spec:
         - "transport.helpers: repository.loadFeatureSnapshot and repository.featuresSha are not part of the repository (they were never in a released SDK, so there is nothing to deprecate), and, in an SDK with separate client and server packages (JavaScript, Dart, Swift), encoding.sha is not the repository's: its core SDK computes no SHA of the features (only contextSha: encoding.evaluation_context.context_sha) and builds no snapshot. The Redis store and a server SDK's snapshot store compute it (feature-snapshot-protocol.yaml 2.0.0 placement). An SDK with a single package (Go, Python, Ruby, .NET) MAY keep the SHA and snapshot building on its repository or provider (placement.packaging.single). A transport receiving snapshots decodes them itself and notifies a full set"
         - "repository.connection_events: how connection_failed and environment_stale reach listeners. Both flags and a subscription MUST be public on the repository and on the configuration a provider is built on; each event is broadcast once, after any readiness broadcast it causes; a listener added late is told at once; it is broadcast even while catch-and-release holds back readiness; a failing listener does not stop the others"
         - "providers.initialisation: Ready succeeds; Failed is PROVIDER_FATAL; Stale with the connection stopped (it stopped with the first features) succeeds, with STALE after READY; anything else at the deadline, a context change in progress included, is ERROR (GENERAL). providers.stale_source: STALE comes from the connection events, never from readiness"
-        - "featurehub_edge.polling.edge_api: the extract is of Edge OpenAPI 1.2.0, which adds sdk_version to getFeatureStates and pollInterval to FeatureEnvironmentCollection, and requires FeatureState's version and type as non-nullable, with l optional and nullable, defaulting to false (encoding.feature_state.required_fields); a decoder still skips a feature without, or with a null, version or type"
+        - "featurehub_edge.polling.edge_api: the extract is of Edge OpenAPI 1.1.10, which adds sdk_version to getFeatureStates and pollInterval to FeatureEnvironmentCollection, and requires FeatureState's version and type as non-nullable, with l optional and nullable, defaulting to false (encoding.feature_state.required_fields); a decoder still skips a feature without, or with a null, version or type"
         - "featurehub_edge.polling.poll_interval replaces featurehub_edge.polling.cache_control: the server's polling interval override comes from the pollInterval field (whole seconds, nullable, optional) of each FeatureEnvironmentCollection in a 200 or 236 body, not from the Cache-Control header. Edge omits the field rather than send a value below 5, and SDKs ignore any below 5 regardless; of the environments' values of at least 5, the smallest is used; with none the configured interval applies again. SDKs MUST remove any code that reads Cache-Control max-age to change the interval (Edge still sends Cache-Control, for HTTP caches). FeatureHub never supported max-age as a polling signal and reading it is broken, so the removal is a MUST for every SDK, whatever sdk_version it sends (version 1 included)"
         - "polling_transport.interval.test_mode: FEATUREHUB_TEST_POLLING=true is test mode, for test processes only: any poll interval above 0 is allowed (500ms, say), in code, in FEATUREHUB_CONNECT_INTERVAL and for the snapshot client, and a FeatureHub pollInterval of at least 1 second is used. It is the only way the minimum may be lowered outside an SDK's own tests (providers.environment_variables.names.test)"
     - version: 1.1.2
@@ -139,7 +166,7 @@ encoding:
     required_fields: >-
       id, key, version and type are required, and version and type are never
       null. The Edge OpenAPI definition (featurehub_edge.polling.edge_api,
-      1.2.0 and later) requires them too, as non-nullable (l is optional
+      1.1.10 and later) requires them too, as non-nullable (l is optional
       and nullable there: absent or null means false); earlier definitions marked only id and key as required, though Edge
       has always sent version and type. This protocol relies on them (the
       update rule compares versions; a value is resolved by its type). A
@@ -243,15 +270,14 @@ encoding:
       - >-
         the well-known keys are exactly the StrategyAttributeWellKnownNames
         schema of the FeatureHub Edge OpenAPI definition
-        (currently http://api.dev.featurehub.io/edge/1.2.0.yaml, from which
+        (currently http://api.dev.featurehub.io/edge/1.1.10.yaml, from which
         featurehub_client_api is generated; currently device, country, platform, userkey,
         session and version). They are recognised case-insensitively and
         written lowercase; userkey is handled by the rule above. Nothing else
         (email, for example) is well-known: implementations SHOULD take the
         list from the generated model rather than keep their own copy.
       - >-
-        fhubWhenActive is not a well-known key, though the Edge OpenAPI's
-        StrategyAttributeWellKnownNames lists it: it has no special meaning
+        fhubWhenActive is not a well-known key: it has no special meaning
         (rollout-strategies.yaml 1.3.0), so a context key of that name passes
         through unchanged like any other, and it is never lowercased or
         dropped.
@@ -347,7 +373,9 @@ polling_transport:
       polls again, in both modes: activePolling schedules nothing, and
       passivePolling's refreshIfStale does nothing (it MUST NOT treat a
       0-second-old snapshot as stale, which would make a request on every
-      resolution). A failed first request is not retried. A FeatureHub
+      resolution). A failed first request is not retried, nor is a context
+      change's, unless the application asks for that context again
+      (context_changed.same_context). A FeatureHub
       pollInterval (featurehub_edge.polling.poll_interval) does not start
       polling again. contextChanged
       still makes its forced request (it is not periodic). Use it for
@@ -421,16 +449,33 @@ polling_transport:
       Called as flags are resolved (the server provider awaits it before each
       resolution; the app provider fires it without waiting, resolution being
       synchronous). Makes an unforced request.
+    bounded_wait: >-
+      A resolution that awaits refreshIfStale waits at most waitForReady for
+      it, then uses the features held; the request carries on. Otherwise a
+      server that accepts a request and never answers holds up every
+      resolution.
     failure_backoff: after a failed request, no unforced request until now + interval
     zero_interval: "refreshIfStale does nothing after the first request (interval.zero_polls_once)"
-  context_changed: >-
-    a forced request (fetches for the new context immediately). On a
-    transport that has been closed it makes that one request, so the new
-    context's features arrive, and stays closed: it does not start polling
-    again. Once the environment is stale (236) or the connection has
-    failed (repository.connection_failed) it makes no request at all
-    (providers.context_change).
-  errors: logged; the next poll or refresh retries
+  context_changed:
+    rule: >-
+      a forced request (fetches for the new context immediately). On a
+      transport that has been closed it makes that one request, so the new
+      context's features arrive, and stays closed: it does not start polling
+      again. Once the environment is stale (236) or the connection has
+      failed (repository.connection_failed) it makes no request at all
+      (providers.context_change).
+    same_context: >-
+      Being asked for the context that is already the current one: if its
+      features have arrived, do nothing. If its request is in flight, wait
+      for that request: returning at once would let the caller read the
+      previous context's features as this one's. If its request failed, make
+      a new one, whatever the mode and with an interval of 0 too: the
+      application has asked again (for a custom transport, a
+      contextChanged that threw has failed). This includes the context it starts
+      with, an empty one too. A provider's resolution is not such a
+      request (providers.context_change.single_context: it does not ask the
+      source again).
+  errors: "logged; the next poll or refresh retries. With an interval of 0 there is none (interval.zero_polls_once), so only the application asking again does (context_changed.same_context)"
 
 # ---------------------------------------------------------------------------
 # 3. The repository side (what notify must do)
@@ -479,6 +524,15 @@ repository:
         and still make it Ready. Individual entries that are not valid
         features (no key, no version) are skipped, and their keys count as
         not in the set.
+      context_change_discards_held: >-
+        (Where catch-and-release is supported.) A context change's full set
+        is applied at once, and discards every update held back before it,
+        removals included: they were for the previous context, and release()
+        would put its values back. Comparing versions does not show this, as
+        both contexts' features have the same ones. A store's full set
+        during a context change is not known to be the new context's: it
+        discards nothing, and the source's next set still counts as the
+        context change's, so is applied at once.
       semantics:
         - apply each feature with the update rule below
         - remove every held feature whose key is not in the set (keys only asked for by code, with no feature, are kept)
@@ -574,6 +628,25 @@ repository:
     (Same-version replacement is needed because a server-evaluated feature
     changes value/v without a version change when the context changes, and
     a stored/local feature may differ in id or type.)
+  update_rule_other_feature: >-
+    A feature's id never changes, so an incoming feature with a held one's
+    key and a different id is another feature: the held one was deleted, and
+    one with its key made again, starting from a low version. In a full set
+    from the source (every one that is not a store's:
+    feature-store.yaml raw_feature_updates.sources; and the shared store's in
+    read-only mode, feature-store.yaml read_only.repository.full_sets) it
+    replaces the held one whatever the versions. Otherwise update_rule
+    applies: a store's set may be out of date and hold the old feature, and
+    a single feature may be a late update to the old one, arriving after the
+    new. Updates held by catch-and-release are compared in the same way.
+    One full set can hold a key twice with different ids, from the
+    environments of several API keys
+    (featurehub_edge.polling.several_api_keys): first take one feature for
+    each key, the highest version, and the last of those with the same
+    version. Otherwise each would replace the other on every poll. In a
+    shared store's set, which is one environment's, take the last in the
+    array instead: a store appends what it adds, so that is the one made
+    again. If either feature has no id, update_rule applies.
 
 # ---------------------------------------------------------------------------
 # 4. Transport contract (pluggable sources: WebSockets, other SSE clients, ...)
@@ -685,6 +758,7 @@ providers:
     - {given: "host + apiKey", transport: "FeatureHub: FeatureHubSseTransport for streaming, FeatureHubPollingTransport for activePolling or passivePolling. Without a mode, the default_mode applies; for a server-evaluated key streaming is only available in an SDK that supports it (featurehub_edge.streaming.server_evaluated)"}
     - {given: "featuresUrl, and no apiKey", transport: "your own server: FeatureSnapshotTransport, activePolling (the default, for the providers and FeatureHubConnection alike) or passivePolling; streaming is an error unless a transportFactory is given (feature-snapshot-protocol.yaml)"}
     - {given: "transportFactory", transport: "the custom transport (it may use any of host, apiKey, featuresUrl)"}
+    - {given: "read-only mode, with apiKey and a shared store", transport: "none, whatever host is set; features come from the store (feature-store.yaml read_only)"}
     - {given: "only stores", transport: "none; features come from stores"}
   default_mode:
     description: >-
@@ -719,7 +793,7 @@ providers:
       An SDK's lower-level connection (Dart: FeatureHubConnection) MAY keep
       its own default; the providers always give it the mode they chose.
   validation_errors:
-    - only one of host/apiKey given (empty strings count as not given)
+    - "only one of host/apiKey given (empty strings count as not given), except apiKey alone in read-only mode, which has errors of its own (feature-store.yaml read_only.configuration.validation_errors)"
     - featuresUrl together with host or apiKey
     - featuresUrl with streaming and no transportFactory
     - "a server-evaluated key (no '*') with streaming, and no transportFactory, in an SDK that does not support server-evaluated streaming (featurehub_edge.streaming.server_evaluated)"
@@ -944,16 +1018,28 @@ providers:
   events:
     - {on: "first readiness within waitForReady", event: READY}
     - {on: "not ready within waitForReady", event: "ERROR (GENERAL): '<source> did not become ready within <waitForReady>'"}
+    - {on: "the first features arriving after that timeout", event: "READY: the provider takes itself out of ERROR"}
     - {on: "Failed before any features (during initialisation)", event: "ERROR (PROVIDER_FATAL); initialisation fails"}
     - {on: "bye (a lost connection being re-established)", event: "none: the provider stays ready"}
     - on: "a permanent stop after features: connection_failed (a rejection, a browser connection error) or environment_stale (polling 236, streaming edge.stale). Not readiness Stale by itself: a context change in progress is Stale too, and reports RECONCILING"
       event: >-
         STALE, after READY (even if the stop came with the first response),
-        once; never followed by READY or ERROR. Resolutions continue from the
+        once; never followed by READY or ERROR. Where the OpenFeature SDK
+        itself makes the provider READY again when a context change ends
+        (JavaScript's web SDK, Swift's), report STALE again after it.
+        Resolutions continue from the
         last features, with their usual reasons (for a provider that sends
         the context, only for the context they belong to:
         context_change.single_context.stopped_for_good).
     - {on: "applied changes that alter a feature's version, or remove/add one", event: "CONFIGURATION_CHANGED with the changed keys"}
+    - on: "a client-side provider that sends the context: a context change's features arriving after the change timed out (waitForReady), so after CONTEXT_CHANGED"
+      event: >-
+        CONFIGURATION_CHANGED with the keys of every feature held, though
+        their versions may be the same as the previous context's: the
+        application has shown defaults since, and nothing else tells it to
+        read the flags again. A change whose features arrive in time reports
+        only CONTEXT_CHANGED. A server-side provider reports nothing: each
+        resolution there has its own context, and waits for its features.
   initialisation:
     rule: >-
       A provider's initialisation waits up to waitForReady for readiness,
@@ -965,6 +1051,12 @@ providers:
       after that, not during initialisation. Anything else at the deadline,
       including Stale only because a context change is in progress, is a
       timeout: ERROR (GENERAL), not PROVIDER_FATAL.
+    covers_start: >-
+      The time starts before the transport's start (and a context change's
+      first request) and includes it: a start that awaits its first request
+      MUST NOT delay the timeout. A server that accepts the request and never
+      answers otherwise hangs initialisation, as requests have no time limit
+      by default.
   stale_source: >-
     STALE comes from repository.connection_events, never from a readiness
     change: a failure answering a context change leaves readiness Stale, so
@@ -1107,9 +1199,9 @@ featurehub_edge:
     edge_api:
       description: >-
         The polling request is the getFeatureStates operation of the
-        FeatureHub Edge OpenAPI definition, version 1.2.0
-        (http://api.dev.featurehub.io/edge/1.2.0.yaml; in the FeatureHub
-        repository, infra/api-bucket/files/edge/1.2.0.yaml). The extract below
+        FeatureHub Edge OpenAPI definition, version 1.1.10
+        (http://api.dev.featurehub.io/edge/1.1.10.yaml; in the FeatureHub
+        repository, infra/api-bucket/files/edge/1.1.10.yaml). The extract below
         is that operation and the schema of its response, trimmed to what the
         SDKs use; FeatureState and FeatureRolloutStrategy are
         encoding.feature_state and encoding.rollout_strategy. Edge's SSE
@@ -1139,7 +1231,7 @@ featurehub_edge:
           - name: sdk_version
             in: query
             required: false
-            schema: {type: string}
+            schema: {type: integer, format: int32, minimum: 1}
             description: >-
               The Edge wire-protocol version the SDK supports (sdk_version);
               every poll MUST send 2. Edge sends pollInterval only to 2 or
@@ -1178,7 +1270,7 @@ featurehub_edge:
         (poll_interval); and the statuses
         it does not list - 304, every other 4xx and the 5xx (responses).
       differences:
-        - "FeatureState: the definition (1.2.0) requires id, key, version and type, none nullable, as this protocol does; l is optional and nullable in both, absent or null meaning false (encoding.feature_state.required_fields)"
+        - "FeatureState: the definition (1.1.10) requires id, key, version and type, none nullable, as this protocol does; l is optional and nullable in both, absent or null meaning false (encoding.feature_state.required_fields)"
         - "FeatureState.environmentId: never sent by Edge (the FeatureEnvironmentCollection carries the id); an SDK MAY fill it in from the collection"
         - "rollout strategies: the definition has values not nullable and attributes and percentageAttributes defaulting to []; decoders still accept null and absence for all of them (encoding.rollout_strategy.decoding_rules), which is more lenient and covers other encoders"
         - "FeatureEnvironmentCollection.features: the definition does not make it nullable; decoders accept null as none (body)"
@@ -1197,7 +1289,9 @@ featurehub_edge:
       set, and MUST be given to the repository as one notify(features).
       Notifying each environment's features in turn is wrong: each full set
       removes the features not in it, so every environment would remove the
-      ones before it.
+      ones before it. A Redis or Memcache store MUST NOT be used with
+      several keys, as it holds one environment's features (feature-store.yaml
+      redis_store.attach.refuse_when).
     body: >-
       A 200 or 236 body from FeatureHub is always a JSON array of
       environments (edge_api FeatureEnvironmentCollection), each a JSON object
@@ -1300,6 +1394,21 @@ featurehub_edge:
         A browser's EventSource does this itself on the reconnections it
         makes; a new EventSource starts without one, and gets the full
         features.
+      unreadable_events: >-
+        An event whose features cannot be read (a features, feature or
+        delete_feature event whose data is empty, cut off or not JSON, or is JSON
+        of the wrong kind) has not been received: sending its id would tell
+        Edge that the SDK has the change, and it would not be sent again. An
+        SDK that sends Last-Event-ID itself MUST then forget the id it holds,
+        and keep none, not even a later event's, until it has applied a full
+        set. The next reconnection sends no Last-Event-ID, and so gets every
+        feature. It does not reconnect early for this. Leaving out only that
+        event's id is not enough, as a later event's id is past the lost
+        change. A browser's EventSource manages the id itself, so nothing is
+        done there. An event with no data line is never dispatched by the SSE
+        standard, so there is nothing to do for one. An ack or bye with unreadable data changes nothing
+        (heartbeat). An event that can be read, but whose feature is not
+        valid (no version, say), is skipped as usual and its id is kept.
       no_new_updates: >-
         With a Last-Event-ID that is current, Edge does not send the features
         again. It holds the connection open for a period (typically 60
@@ -1457,9 +1566,10 @@ featurehub_edge:
         server-evaluated key gives the provider a single context
         (providers.context_change.single_context).
       sdk_status: >-
-        The Go, Python, .NET and Ruby SDKs do not support server-evaluated
-        keys over streaming (they do not send x-featurehub on the SSE
-        connection), so they are bound by when_unsupported.
+        The .NET SDK supports server-evaluated keys over streaming: it sends
+        x-featurehub on every SSE connection and reconnection. The Go, Python
+        and Ruby SDKs do not (they do not send it), so they are bound by
+        when_unsupported.
     events:
       - "ack: ignore, whatever its data; the heartbeat is an ack whose data is a JSON string (heartbeat)"
       - "features / feature / delete_feature: as transport.relaying_featurehub_events"
@@ -1755,6 +1865,18 @@ conformance:
       counted as a failure and never stops the client; the default read
       timeout is more than 5 minutes (checked by its value; a test need not
       wait); a connection for a new context sends no Last-Event-ID
+  - id: streaming-unreadable-event
+    check: "(SDKs that send Last-Event-ID themselves) features with id 1, a feature event with id 2 whose data is cut off, a good feature event with id 3, and the connection drops: the reconnection sends no Last-Event-ID. After the full set it gets, the next one sends that set's id"
+  - id: recreated-feature
+    check: "holding key ling-orm with id 1 and version 7, a full set with key ling-orm, id 2 and version 1 gives the new value; a single feature update with id 2 and version 1 does not, nor does a full set from a store that only shares (not read-only); a full set with id 1 and version 6 is still rejected. Two features with one key and different ids in the same full set give the higher version's value, and the same set again changes nothing"
+  - id: context-change-discards-held
+    check: "(where catch-and-release is supported) an update held back for one context, then a context change whose features have the same versions: the new context's values are resolved, and still are after release()"
+  - id: late-context-features-event
+    check: "(client-side providers) a context change times out and its features then arrive with the versions already held and other values: one CONFIGURATION_CHANGED with their keys. When they arrive in time there is none"
+  - id: same-context-asked-again
+    check: "polling, server-evaluated key: a second request for the new context while the first is in flight completes only once its features are held; after a failed request, with an interval of 0, asking for the context again makes a request, and nothing else does"
+  - id: bounded-waits
+    check: "a server that accepts requests and never answers, with no request timeout: initialisation fails after waitForReady, and, once ready, a passive resolution gives the held value within waitForReady"
   - id: streaming-short-connections
     check: >-
       (with the threshold lowered for the test; measured from the request)
