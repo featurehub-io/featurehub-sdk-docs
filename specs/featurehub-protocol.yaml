@@ -32,9 +32,9 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.7.0
+  version: 1.8.0
   sdk_version: 2
-  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in JavaScript, not released yet"
+  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's in JavaScript, not all released yet"
   known_differences:   # accepted for now, with the version that corrects them
     - sdk: Ruby 2.3.0
       corrected_in: 3.0.0
@@ -45,6 +45,11 @@ spec:
         - "sdk_version=2 is not sent, so pollInterval is not read"
         - "contextSha is not sent when streaming"
   changelog:
+    - version: 1.8.0
+      changes:
+        - "providers.context_change.single_context.one_user: a server-evaluated key is for one user, one provider (or configuration) and one context, never more, and every SDK's documentation MUST say so"
+        - "providers.context_change.single_context.used_directly: what an SDK used without a provider does when its context changes: it waits for the new context's features, streaming included, and until then reads give the earlier values or none, with readiness Stale"
+        - "conformance: direct-context-change"
     - version: 1.7.0
       changes:
         - "providers.initialisation.after_a_timeout: a provider that is not ready in time keeps its connection and its stores, and becomes READY when features arrive. feature-store.yaml said it closed its stores"
@@ -1009,6 +1014,19 @@ providers:
       server provider does this per resolution, serialised, so it serves one
       context at a time (single_context).
     single_context:
+      one_user: >-
+        A server-evaluated key is for one user, one provider (or one
+        configuration, where an SDK is used directly) and one context. It
+        MUST NOT be used with more than one user: a server that handles
+        requests for many users uses a client-evaluated key, with a context
+        for each. An SDK's documentation MUST say this wherever it
+        describes the key types or changing the context, and MUST NOT show
+        one user being changed for another: when another user signs in, the
+        application closes the provider and creates a new one. The one
+        user's own attributes may change; the rest of this section is what
+        happens then, and keeps an application that breaks this rule from
+        being given one user's values as another's. An application MUST NOT
+        change the context itself on a connection that a provider is using.
       rule: >-
         In every SDK, a provider that sends the context (a server-evaluated
         key, or sendContext) has exactly one active context: the
@@ -1052,6 +1070,18 @@ providers:
         The wait is bounded by waitForReady however the transport behaves:
         a transport whose contextChanged only returns once it has the
         features (a poll) does not lengthen it.
+      used_directly: >-
+        An SDK used without a provider, whose application changes the
+        context itself (JavaScript's, .NET's and Python's build()): the call
+        that makes the change, where the application can wait for it, MUST
+        NOT finish as if done before the new features have arrived,
+        whichever way they come: a stream being open is not enough. When
+        streaming the wait MUST be limited (JavaScript: 10 seconds), and it
+        ends when the source stops for good or the SDK is closed. Features that
+        arrive later are still used. Until they arrive, or if the request
+        fails, readiness is Stale, and a read gives either the value from
+        before the change or no value (Ruby); the SDK's documentation MUST
+        say which.
       stopped_for_good: >-
         Once the source has stopped for good (connection_failed,
         environment_stale), nothing can be fetched: a change in progress
@@ -1939,6 +1969,8 @@ conformance:
     check: "a full set, and a single feature, with the version, value, v, id and type held and another lock: the feature is locked, and its listeners are told once"
   - id: passive-asks-again
     check: "passive polling and a server that answers 503 to the first request, then features: a flag read before the interval has passed makes no request, the first read after it makes one, and the flag then has its value. The same for a context change whose request failed, for a provider, and for the SDK used directly"
+  - id: direct-context-change
+    check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming, and a server that is slow to answer: the call that changes the context does not finish before the new features arrive, and a read then has the new value; meanwhile readiness is Stale, and a read gives what the documentation says. When streaming, with a server that never answers it finishes at its limit, and features that arrive later are used"
   - id: one-connection
     check: "(SDKs with threads) 20 threads start the same configuration at once: the server gets one connection, and it is closed by close. (Every SDK) after close, reading a flag, building a context and a retry that was waiting open none"
   - id: failed-refresh
