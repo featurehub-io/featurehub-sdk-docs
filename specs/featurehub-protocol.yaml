@@ -32,9 +32,9 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.9.0
+  version: 1.10.0
   sdk_version: 2
-  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's and 1.9.0's in JavaScript, not all released yet"
+  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.10.0's in JavaScript, not all released yet"
   known_differences:   # accepted for now, with the version that corrects them
     - sdk: Ruby 2.3.0
       corrected_in: 3.0.0
@@ -45,6 +45,11 @@ spec:
         - "sdk_version=2 is not sent, so pollInterval is not read"
         - "contextSha is not sent when streaming"
   changelog:
+    - version: 1.10.0
+      changes:
+        - "featurehub_edge.query_parameters.api_key_encoding: when polling, a key's / is sent as %2F and its * as it is, as encodeURIComponent does. The SDKs sent three different forms, which a CDN caches separately"
+        - "featurehub_edge.query_parameters.host_query: the host's query is sent exactly as given, never decoded and encoded again, and feature_updates.request.url treats it the same way: a parameter named like one of the SDK's is dropped there too"
+        - "conformance: request-urls"
     - version: 1.9.0
       changes:
         - "providers.context_change.single_context.used_directly.limit: the wait for a directly used SDK's new context is limited when polling too, not only when streaming. Active polling retries for as long as FeatureHub returns errors, so the call could wait for ever"
@@ -1297,10 +1302,20 @@ featurehub_edge:
       none (a client-evaluated key, or no attributes). For streaming it keeps a CDN
       from serving one context's stream for another, as the x-featurehub
       header is not part of a cache key.
+    api_key_encoding: >-
+      When polling, each key MUST be encoded as JavaScript's
+      encodeURIComponent does: / as %2F, and * as it is, so
+      apiKey=default%2F<environment id>%2F<key>*<rest>. A CDN keys on the URL
+      as sent, so another valid form (%2A, or / unencoded) is another cache
+      entry. In a path (streaming and feature_updates) the key is sent as it
+      is.
     host_query: >-
-      A host that already carries a query string keeps it first, followed
-      by the SDK's parameters in the order above; a parameter of the same
-      name in the host is dropped, so each is sent once.
+      A host that already carries a query string keeps it, after the path
+      (https://host/edge/?tenant=a gives /edge/features?tenant=a&...) and
+      first, followed by the SDK's parameters in the order above. It is sent
+      exactly as given: never decoded and encoded again, sorted or grouped.
+      A parameter in it named apiKey, contextSha, sdk_version or xfeaturehub
+      is dropped, so each is sent at most once, by the SDK.
   polling:
     edge_api:
       description: >-
@@ -1839,7 +1854,9 @@ featurehub_edge:
       method: PUT
       url: >-
         <host>/features/<apiKey>/<featureKey>: the host as configured (a
-        query string it carries is kept, after the path), the API key as it
+        query string it carries is kept, after the path, without any
+        parameter named like one of the SDK's, as
+        query_parameters.host_query says), the API key as it
         is (its / separators are path separators, as in streaming), and the
         feature key encoded as a path segment.
       headers: "content-type: application/json, and the extra headers (extra_headers); no x-featurehub and no sdk_version: an update is not cached and does not identify a generation"
@@ -1993,6 +2010,8 @@ conformance:
     check: "server-evaluated key, the SDK used without a provider, active polling and a server that answers 503: the call that changes the context finishes by its limit, and at once when the SDK is closed; when the server recovers, the next poll's features are used"
   - id: direct-context-change-overtaken
     check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming: the context is changed to ling and, before its features arrive, to orm. Neither call finishes when ling's answer comes, both do once orm's features are held, and a read has orm's value. The same when ling's request had failed and was waiting to be retried"
+  - id: request-urls
+    check: "against a real HTTP server, not a mocked client, comparing the request target as received: with the host <host>/edge/?tenant=a%20b&z=1&a=2&sdk_version=1, and the same without the / before the ?, polling with two keys (where several are supported) sends /edge/features?tenant=a%20b&z=1&a=2&apiKey=<first>&apiKey=<second>&contextSha=0&sdk_version=2 with the keys' / as %2F and * as it is; streaming sends /edge/features/<key>?tenant=a%20b&z=1&a=2&contextSha=0&sdk_version=2; the updater sends /edge/features/<key>/<feature key as one encoded segment>?tenant=a%20b&z=1&a=2. The features of every environment in a polling response are held"
   - id: one-connection
     check: "(SDKs with threads) 20 threads start the same configuration at once: the server gets one connection, and it is closed by close. (Every SDK) after close, reading a flag, building a context and a retry that was waiting open none"
   - id: failed-refresh
