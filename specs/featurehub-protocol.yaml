@@ -32,7 +32,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.10.0
+  version: 1.10.1
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.10.0's in JavaScript, not all released yet"
   known_differences:   # accepted for now, with the version that corrects them
@@ -44,7 +44,15 @@ spec:
         - "use_polling_edge_service accepts intervals under 5 seconds"
         - "sdk_version=2 is not sent, so pollInterval is not read"
         - "contextSha is not sent when streaming"
+    - sdk: .NET, on .NET Framework and other runtimes older than .NET 6
+      corrected_in: "never: it cannot be avoided there. .NET 6 and later are not affected"
+      differences:
+        - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.10.1
+      changes:
+        - "conformance request-urls.escapes: a host query holding escapes that URL classes rewrite (%7E, %41, %2d, lowercase %e0), a +, a parameter with no value and a repeated name. The example in request-urls has none of them. No behaviour changes"
+        - "known_differences: .NET on runtimes older than .NET 6 cannot send every escape as given"
     - version: 1.10.0
       changes:
         - "featurehub_edge.query_parameters.api_key_encoding: when polling, a key's / is sent as %2F and its * as it is, as encodeURIComponent does. The SDKs sent three different forms, which a CDN caches separately"
@@ -2012,6 +2020,8 @@ conformance:
     check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming: the context is changed to ling and, before its features arrive, to orm. Neither call finishes when ling's answer comes, both do once orm's features are held, and a read has orm's value. The same when ling's request had failed and was waiting to be retried"
   - id: request-urls
     check: "against a real HTTP server, not a mocked client, comparing the request target as received: with the host <host>/edge/?tenant=a%20b&z=1&a=2&sdk_version=1, and the same without the / before the ?, polling with two keys (where several are supported) sends /edge/features?tenant=a%20b&z=1&a=2&apiKey=<first>&apiKey=<second>&contextSha=0&sdk_version=2 with the keys' / as %2F and * as it is; streaming sends /edge/features/<key>?tenant=a%20b&z=1&a=2&contextSha=0&sdk_version=2; the updater sends /edge/features/<key>/<feature key as one encoded segment>?tenant=a%20b&z=1&a=2. The features of every environment in a polling response are held"
+  - id: request-urls.escapes
+    check: "as request-urls, with the host <host>/edge/?t=%7e%7E%41%2d%e0+x%20&flag&t=2: polling, streaming and the updater each send t=%7e%7E%41%2d%e0+x%20&flag&t=2 first in the query, byte for byte. The URL classes of some languages rewrite these (%7E as ~, %41 as A, %e0 as %E0, + as %20, flag as flag=)"
   - id: one-connection
     check: "(SDKs with threads) 20 threads start the same configuration at once: the server gets one connection, and it is closed by close. (Every SDK) after close, reading a flag, building a context and a retry that was waiting open none"
   - id: failed-refresh
