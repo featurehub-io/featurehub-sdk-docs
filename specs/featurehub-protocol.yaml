@@ -32,9 +32,9 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.8.0
+  version: 1.9.0
   sdk_version: 2
-  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's in JavaScript, not all released yet"
+  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's and 1.9.0's in JavaScript, not all released yet"
   known_differences:   # accepted for now, with the version that corrects them
     - sdk: Ruby 2.3.0
       corrected_in: 3.0.0
@@ -45,6 +45,11 @@ spec:
         - "sdk_version=2 is not sent, so pollInterval is not read"
         - "contextSha is not sent when streaming"
   changelog:
+    - version: 1.9.0
+      changes:
+        - "providers.context_change.single_context.used_directly.limit: the wait for a directly used SDK's new context is limited when polling too, not only when streaming. Active polling retries for as long as FeatureHub returns errors, so the call could wait for ever"
+        - "providers.context_change.single_context.used_directly.overtaken: a change overtaken by a newer one waits for the newest one's features"
+        - "conformance: direct-context-change-limit, direct-context-change-overtaken"
     - version: 1.8.0
       changes:
         - "providers.context_change.single_context.one_user: a server-evaluated key is for one user, one provider (or configuration) and one context, never more, and every SDK's documentation MUST say so"
@@ -1070,18 +1075,31 @@ providers:
         The wait is bounded by waitForReady however the transport behaves:
         a transport whose contextChanged only returns once it has the
         features (a poll) does not lengthen it.
-      used_directly: >-
-        An SDK used without a provider, whose application changes the
-        context itself (JavaScript's, .NET's and Python's build()): the call
-        that makes the change, where the application can wait for it, MUST
-        NOT finish as if done before the new features have arrived,
-        whichever way they come: a stream being open is not enough. When
-        streaming the wait MUST be limited (JavaScript: 10 seconds), and it
-        ends when the source stops for good or the SDK is closed. Features that
-        arrive later are still used. Until they arrive, or if the request
-        fails, readiness is Stale, and a read gives either the value from
-        before the change or no value (Ruby); the SDK's documentation MUST
-        say which.
+      used_directly:
+        rule: >-
+          An SDK used without a provider, whose application changes the
+          context itself (JavaScript's, .NET's and Python's build()): the call
+          that makes the change, where the application can wait for it, MUST
+          NOT finish as if done before the new features have arrived,
+          whichever way they come: a stream being open is not enough. Until
+          they arrive, or if the request fails, readiness is Stale, and a read
+          gives either the value from before the change or no value (Ruby);
+          the SDK's documentation MUST say which.
+        limit: >-
+          The wait MUST be limited, however the features come (JavaScript: 10
+          seconds from the call, for every transport), and it ends when the
+          source stops for good or the SDK is closed. An active poll that
+          fails is retried after its interval for as long as it takes, so
+          without a limit the call waits for ever while FeatureHub returns
+          errors. A call MAY finish sooner when its request fails. Features
+          that arrive later are still used.
+        overtaken: >-
+          When the context is changed again before an earlier change has
+          finished, the earlier call MUST NOT finish as if done when its own
+          request ends, as those features are discarded: it waits for the
+          newest change's features, within its own limit, so a read after
+          either call gives the newest context's values. It MUST NOT be left
+          waiting when the newer change replaces the retry it was waiting for.
       stopped_for_good: >-
         Once the source has stopped for good (connection_failed,
         environment_stale), nothing can be fetched: a change in progress
@@ -1971,6 +1989,10 @@ conformance:
     check: "passive polling and a server that answers 503 to the first request, then features: a flag read before the interval has passed makes no request, the first read after it makes one, and the flag then has its value. The same for a context change whose request failed, for a provider, and for the SDK used directly"
   - id: direct-context-change
     check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming, and a server that is slow to answer: the call that changes the context does not finish before the new features arrive, and a read then has the new value; meanwhile readiness is Stale, and a read gives what the documentation says. When streaming, with a server that never answers it finishes at its limit, and features that arrive later are used"
+  - id: direct-context-change-limit
+    check: "server-evaluated key, the SDK used without a provider, active polling and a server that answers 503: the call that changes the context finishes by its limit, and at once when the SDK is closed; when the server recovers, the next poll's features are used"
+  - id: direct-context-change-overtaken
+    check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming: the context is changed to ling and, before its features arrive, to orm. Neither call finishes when ling's answer comes, both do once orm's features are held, and a read has orm's value. The same when ling's request had failed and was waiting to be retried"
   - id: one-connection
     check: "(SDKs with threads) 20 threads start the same configuration at once: the server gets one connection, and it is closed by close. (Every SDK) after close, reading a flag, building a context and a retry that was waiting open none"
   - id: failed-refresh
