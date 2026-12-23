@@ -41,6 +41,9 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.5.2
+      changes:
+        - "same-version-replacement and read_only.repository.full_sets: different strategies are a change too (featurehub-protocol.yaml 1.13.0 repository.update_rule)"
     - version: 1.5.1
       changes:
         - "store.provider_lifecycle: a provider that is not ready in time keeps its stores, read-only or not, as it can still become ready (featurehub-protocol.yaml 1.7.0 providers.initialisation.after_a_timeout)"
@@ -204,7 +207,7 @@ repository_rules:
   - id: same-version-replacement
     rule: >-
       An incoming feature replaces a held one at the same version if its
-      value, v, lock (l), id or type differs (see featurehub-protocol.yaml
+      value, v, lock (l), id, type or strategies differ (see featurehub-protocol.yaml
       repository.update_rule), so FeatureHub's feature replaces a store's
       even when the store gave it the same version.
   - id: deletes-clear-held-updates
@@ -671,7 +674,8 @@ read_only:
       lacks are removed. Another store may hold a higher version, and a
       feature deleted and made again has a lower one. This includes the set
       notified again after another store's (configuration.needs). A feature
-      that is the same (version, value, v, lock, id and type) is not a change.
+      that is the same (version, value, v, lock, id, type and
+      strategies) is not a change.
     readiness: "ready with the first set read, a stored [] included. Until then not ready: flags resolve as PROVIDER_NOT_READY (openfeature-resolution.yaml) or to their defaults"
     connection_events: "none: there is no connection to fail or go stale"
     catch_and_release: "never takes effect, as only FeatureHub's first full set starts it (repository_rules store-features-do-not-start-catch-and-release)"

@@ -33,7 +33,7 @@
 
 spec:
   name: featurehub-rollout-strategies
-  version: 2.1.1
+  version: 2.1.2
   status: >-
     2.1.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Go, Swift, Java and Dart, not all released yet, and not in Edge. 2.0.0:
@@ -42,6 +42,10 @@ spec:
     Dart (featurehub-flutter-sdk PR #30), not released yet.
     Conformance is the golden fixture
   changelog:
+    - version: 2.1.2
+      changes:
+        - "matchers.regex_vectors: \\p, \\P and \\k, which are plain letters in JavaScript's patterns without flags"
+        - "matchers.string_compare: strings are equal only if their code units are, never by Unicode equivalence (Swift's ==), percentage keys included. unicode_vectors cover it. Neither changes what JavaScript does"
     - version: 2.1.1
       changes:
         - "matchers.IP_ADDRESS.invalid: with an invalid block among the values, NOT_EQUALS and EXCLUDES never match, and the others still match on the valid blocks, whatever the order. The text could be read either way; the fixture's cases have only an invalid value. mixed_ip_vectors cover it"
@@ -249,7 +253,7 @@ js_conversions:
       mistakes in the context or the strategy instead of rejecting them.
   js_number: "the whole trimmed string must be numeric (also 0x, 0b, 0o prefixes); empty -> 0; otherwise NaN"
   nan: "every comparison with NaN is false (so NOT_EQUALS against a NaN supplied value is true)"
-  string_compare: "plain string ordering by UTF-16 code unit (\"A\" < \"a\")"
+  string_compare: "plain string ordering by UTF-16 code unit (\"A\" < \"a\"). Equality, STARTS_WITH, ENDS_WITH and INCLUDES compare code units too, never Unicode equivalence: a composed \u00e9 and an e followed by \u0301 are different strings, though some languages' == says they are equal (Swift's). The percentage key comparison in the algorithm (key != percentage_key) is the same, as the two hash differently"
   regex: "ECMAScript regular expressions, searched (not anchored unless the pattern anchors); lookahead, lookbehind, \\b, \\d and classes behave as in JavaScript; an invalid pattern never matches (TypeScript throws; implementations MUST NOT match and SHOULD NOT throw)"
 
 # ---------------------------------------------------------------------------
@@ -511,10 +515,26 @@ matchers:
     - {pattern: '^a{,2}$', supplied: "a{,2}", result: true, shows: "{,2} is literal"}
     - {pattern: 'a(?<=a)?', supplied: "a", result: false, shows: "a lookbehind cannot be repeated, so the pattern is not valid"}
     - {pattern: 'a(?=b)?', supplied: "a", result: true, shows: "a lookahead can"}
+    - {pattern: '^\p{L}$', supplied: "p{L}", result: true, shows: "without flags \\p is the letter p, not a Unicode property"}
+    - {pattern: '^\p{L}$', supplied: "o", result: false, shows: "so it does not match a letter"}
+    - {pattern: '^\pL$', supplied: "pL", result: true, shows: "nor does the short form"}
+    - {pattern: '^\p{2}$', supplied: "pp", result: true, shows: "and {2} after it is a repeat"}
+    - {pattern: '^[\p{L}]$', supplied: "L", result: true, shows: "in a class it is the characters p { L }"}
+    - {pattern: '^[\p{L}]$', supplied: "o", result: false}
+    - {pattern: '^\P{L}$', supplied: "P{L}", result: true, shows: "\\P is the letter P"}
+    - {pattern: '^\P{L}$', supplied: "1", result: false, shows: "not everything but a letter"}
+    - {pattern: '^\k$', supplied: "k", result: true, shows: "\\k is the letter k where the pattern has no named groups"}
+    - {pattern: '^\k<a>$', supplied: "k<a>", result: true, shows: "with a name after it too"}
     # these three may differ in an SDK that documents it (matchers.regex)
     - {pattern: '^.$', supplied: "🍍", result: false, shows: ". is one UTF-16 unit, and an emoji is two"}
     - {pattern: '^..$', supplied: "🍍", result: true, shows: "so two match it"}
     - {pattern: '^[🍍]$', supplied: "🍍", result: false, shows: "in a class each unit is its own member"}
+  unicode_vectors:   # not from the fixture; STRING
+    - {conditional: EQUALS, values: ["\u00e9"], supplied: "e\u0301", result: false}
+    - {conditional: NOT_EQUALS, values: ["\u00e9"], supplied: "e\u0301", result: true}
+    - {conditional: ENDS_WITH, values: ["\u00e9"], supplied: "cafe\u0301", result: false}
+    - {conditional: STARTS_WITH, values: ["e"], supplied: "e\u0301", result: true}
+    - {conditional: INCLUDES, values: ["\u0301"], supplied: "e\u0301", result: true}
   mixed_regex_vectors:   # not from the fixture. Conditional REGEX, each with the values in both orders
     - {values: ["a++", "^orm$"], supplied: "orm", result: true}
     - {values: ["(", "^orm$"], supplied: "orm", result: true}

@@ -49,9 +49,13 @@
 
 spec:
   name: feature-snapshot-protocol
-  version: 2.4.0
+  version: 2.4.1
   status: implemented-in-dart
   changelog:
+    - version: 2.4.1
+      changes:
+        - "server.snapshot_store.copy.on_update: different strategies at the same version replace the feature held (featurehub-protocol.yaml 1.13.0 repository.update_rule). The copy is by id, so a renamed feature replaces itself"
+        - "the snapshot client follows featurehub-protocol.yaml 1.13.0 providers.context_change.requests: a response for an earlier context changes nothing, a 4xx included"
     - version: 2.4.0
       changes:
         - "client.request.url_construction: the characters a query cannot have are encoded as in featurehub-protocol.yaml 1.12.0, also when the URL is requested without a context"
@@ -439,7 +443,7 @@ server:
       what: "the features by id, as delivered: deep copies, strategies included"
       on_update:   # raw feature updates, from every source but its own
         FeaturesReceived: "replace the whole copy with the new set"
-        FeatureReceived: "apply featurehub-protocol.yaml repository.update_rule against the copy: ignore it if the held feature has a higher version, or the same version and the same value, v, lock (l), id and type; otherwise replace (or add) it"
+        FeatureReceived: "apply featurehub-protocol.yaml repository.update_rule against the copy: ignore it if the held feature has a higher version, or the same version and the same value, v, lock (l), id, key, type and strategies; otherwise replace (or add) it"
         FeatureDeleted: "remove that id; if the delete or the feature held has no id, the feature with its key (featurehub-protocol.yaml repository.notifications.deleteFeature)"
       other_stores: >-
         Updates from other stores (redis-store, local-yaml-store, ...) are
