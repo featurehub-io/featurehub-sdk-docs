@@ -32,7 +32,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.5.1
+  version: 1.5.3
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -41,6 +41,9 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.5.3
+      changes:
+        - "redis_store.write.same_sha: which changes the stored SHA does not show. No behaviour changes"
     - version: 1.5.2
       changes:
         - "same-version-replacement and read_only.repository.full_sets: different strategies are a change too (featurehub-protocol.yaml 1.13.0 repository.update_rule)"
@@ -381,6 +384,14 @@ redis_store:
       - "  if EXEC succeeded: last_sha = sha, or none (undelivered); last_features = to_write; done"
       - "  else (another process wrote in between) wait backoff and try again"
       - "after the last attempt: log severe and give up"
+    same_sha: >-
+      The SHA covers ids and versions only, so a change with no new version
+      is not written, and a reader does not look for it. FeatureHub gives a
+      feature a new version whenever its value, lock or strategies change,
+      application, portfolio and feature group strategies included, so those
+      always arrive. It does not when the feature is renamed or its type
+      changes: a shared store (Redis or Memcache) keeps the old key or type
+      until the feature next changes.
     merge: "the stored features without the removed ids, then each incoming feature replacing an older copy (or added): by id, incoming wins only if strictly newer (a missing feature counts as version -1). A feature only in Redis, which another process wrote, is kept"
     undelivered: >-
       What is written, or found already there, may include features another

@@ -32,7 +32,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.13.0
+  version: 1.13.1
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -49,6 +49,10 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.13.1
+      changes:
+        - "repository.renamed_feature.version: FeatureHub renames a feature without giving it a new version, so a rename comes at the version already held. The rule is the same; conformance renamed-feature now tests it at the same version too"
+        - "encoding.feature_state id: it is the feature's, the same in every environment"
     - version: 1.13.0
       changes:
         - "providers.context_change.requests: a request's context header, contextSha, ETag and Last-Event-ID all come from one context, and nothing a request for an earlier context brings is used, a rejection included. JavaScript could stream with the new context's header and the old one's contextSha, which would let a CDN give one user's features to another; JavaScript and Swift could stop for good because the old context's request was rejected"
@@ -203,7 +207,7 @@ encoding:
       type: object
       required: [id, key, version, type]
       properties:
-        id: {type: string, description: "Feature value id. Unique per feature; used for sorting in the SHA."}
+        id: {type: string, description: "The feature's id. Unique per feature, and the same in every environment of its application; used for sorting in the SHA."}
         key: {type: string, description: "Feature key, as used by code."}
         l: {type: [boolean, "null"], default: false, description: "Locked in its environment. Optional: absent or null means false."}
         version: {type: integer, description: "Increases whenever the feature changes in FeatureHub. Decoders MUST accept a JSON number and truncate to integer."}
@@ -762,6 +766,12 @@ repository:
       rename has a lower version, nothing changes: the old key MUST NOT get
       the feature back. In a full set from the source there is no such
       late update, and the set is applied whatever the keys were.
+    version: >-
+      FeatureHub does not give a feature a new version when it is renamed, so
+      a rename normally arrives at the version already held. A late single
+      update from before the rename can then have that version too, and
+      cannot be told from another rename: it is applied, and the next full
+      set corrects it.
     new_key_in_use: >-
       If the new key already holds a feature with another id,
       update_rule_other_feature applies to that one as well, and a single
@@ -2253,7 +2263,7 @@ conformance:
   - id: id-only-change
     check: "holding key ling-orm with id 1, version 1 and a 50% rollout, a full set with id 2 and nothing else different: a listener for a user whose percentage falls on the other side is called, and reads the other value"
   - id: renamed-feature
-    check: "the application asks for old and new first, and listens to both; old is held with id 1 and version 1. Then id 1 comes with key new and version 2, in one run as a full set and in another as a single feature: new has the value, old has none, and both listeners are called once. A delete of id 1, with either key, then leaves neither with a value"
+    check: "the application asks for old and new first, and listens to both; old is held with id 1 and version 1. Then id 1 comes with key new and version 2, in one run as a full set and in another as a single feature: new has the value, old has none, and both listeners are called once. The same with the new key at version 1, as FeatureHub sends it. A delete of id 1, with either key, then leaves neither with a value"
   - id: renamed-feature-late-update
     check: "holding id 1 with key new and version 2, a single feature with id 1, key old and version 1 changes nothing: old still has no value"
   - id: invalid-context
