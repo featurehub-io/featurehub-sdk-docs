@@ -18,6 +18,12 @@ test vectors; the reference implementation is the Dart SDK,
 | [`feature-store.yaml`](specs/feature-store.yaml) | Feature stores (browser storage, Redis, Memcache, local YAML, and the server SDK's snapshot store): the store contract, how the repository treats store features, and the shared storage formats |
 | [`todo-server-tests.yaml`](specs/todo-server-tests.yaml) | The end-to-end suite every SDK can run: a todo server driven through its API while a harness changes features with an SDK's feature updater and watches for them with its client. Taken out of the JavaScript SDK's cucumber tests |
 
+## Request URLs (for SDK implementers)
+
+Every SDK must send exactly the same URL for the same request, as a CDN in front of FeatureHub keys on it. The rule is
+`featurehub_edge.request_url` in `featurehub-protocol.yaml`, and the exact URLs to test against are in
+[`specs/fixtures/request_urls.json`](specs/fixtures/request_urls.json).
+
 ## Test mode (for SDK implementers)
 
 Every SDK refuses a poll interval between 0 and 5 seconds. Test processes that cannot wait that long set the

@@ -32,9 +32,9 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.10.1
+  version: 1.11.0
   sdk_version: 2
-  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.10.0's in JavaScript, not all released yet"
+  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.11.0's in JavaScript, not all released yet"
   known_differences:   # accepted for now, with the version that corrects them
     - sdk: Ruby 2.3.0
       corrected_in: 3.0.0
@@ -49,6 +49,11 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.11.0
+      changes:
+        - "featurehub_edge.request_url: the one way to build every request's URL, step by step, so every SDK hits the same cache entry. It settles what the SDKs did differently: every / at the end of the host is removed, and a /features there; empty parts of the host's query are dropped; the SDK's own names are compared decoded and case-sensitively; a fragment is dropped; and xfeaturehub is encoded as encodeURIComponent does"
+        - "fixtures/request_urls.json: the exact URLs, which every SDK MUST test itself against"
+        - "conformance: request-urls.fixture"
     - version: 1.10.1
       changes:
         - "conformance request-urls.escapes: a host query holding escapes that URL classes rewrite (%7E, %41, %2d, lowercase %e0), a +, a parameter with no value and a repeated name. The example in request-urls has none of them. No behaviour changes"
@@ -319,7 +324,7 @@ encoding:
       - any other key passes through unchanged (case preserved)
       - "allowed values: string, number, boolean, date-time, or a list of those"
       - "any other value (an object, or a list containing one) is an invalid context: server -> 400; client provider -> INVALID_CONTEXT error"
-      - "attribute order: userkey first, then the others"
+      - "attribute order: userkey first, then the others. It is only the order in the map: a request sorts them (x_featurehub_header.sorting, feature-snapshot-protocol.yaml client.request.url_construction)"
     wire_value:
       description: How each attribute value becomes a string when sent (query parameter or x-featurehub header).
       rules:
@@ -1317,13 +1322,53 @@ featurehub_edge:
       as sent, so another valid form (%2A, or / unencoded) is another cache
       entry. In a path (streaming and feature_updates) the key is sent as it
       is.
-    host_query: >-
-      A host that already carries a query string keeps it, after the path
-      (https://host/edge/?tenant=a gives /edge/features?tenant=a&...) and
-      first, followed by the SDK's parameters in the order above. It is sent
-      exactly as given: never decoded and encoded again, sorted or grouped.
-      A parameter in it named apiKey, contextSha, sdk_version or xfeaturehub
-      is dropped, so each is sent at most once, by the SDK.
+    host_query: "the host's own query string goes first, exactly as given: request_url.steps"
+  request_url:
+    rule: >-
+      Every SDK MUST send exactly the same URL, byte for byte, for the same
+      host, API keys and context. A CDN keys on the URL as sent, so any
+      difference, even one that Edge reads the same way, is another cache
+      entry: a miss, and another request to Edge. There is one way to build
+      it, which is steps; nothing is left to an SDK's language or libraries.
+      It covers every GET (polling and streaming), and the updater's PUT is
+      built in the same way.
+    steps:
+      - "fragment: drop the host's first # and everything after it"
+      - "split the rest at the first ? into the base and the host's query (none if there is no ?)"
+      - "base: remove every / at its end. If it then ends in /features, remove that, and again every / at its end (a host may be given with it). The base is otherwise as given"
+      - "host's parameters: split the host's query at each &. Drop each empty part, and each whose name is one of the SDK's: apiKey, contextSha, sdk_version and xfeaturehub, compared exactly (case-sensitive). The name is the text before the part's first =, or all of it, decoded (%XX, and + as a space); one that cannot be decoded is compared as written. Keep the rest, in the order given and each byte for byte: never decoded and encoded again, sorted, grouped, or given an = it did not have"
+      - "path: /features when polling; /features/<API key> when streaming, the key as it is, neither / nor * encoded; /features/<API key>/<feature key> for the updater, the feature key encoded by encodeURIComponent"
+      - "SDK's parameters: apiKey=<key> for each key, in the order the application gave them (polling only); contextSha=<sha>; sdk_version=2; and in a browser streaming with a context, xfeaturehub=<the x-featurehub header>. The updater has none of them. Each value is encoded by encodeURIComponent"
+      - "URL: the base, the path, and, if there are any parameters, ? and the host's parameters then the SDK's, joined by &. No parameters, no ?"
+    encode_uri_component: "as encoding.evaluation_context.x_featurehub_header.query_component_encode: UTF-8, then every byte except A-Z a-z 0-9 - _ . ! ~ * ' ( ) as %XX, in uppercase hex. A space is %20, never +. So a client-evaluated key is default%2F<environment id>%2F<key>*<rest>"
+    context_sha: "query_parameters.context_sha: 0 for a client-evaluated key, whatever the context, and for a context with no values"
+    nothing_else: >-
+      The SDK adds no other parameter: none that names the SDK, its language
+      or its version, and none that changes from one request to the next (a
+      timestamp, say).
+    sent_as_built: >-
+      The bytes that reach the network are what counts. HTTP clients and URL
+      classes often rewrite a URL (%7E as ~, %e0 as %E0, + as %20, sorted
+      parameters, a repeated apiKey lost), so an SDK MUST use one in a way
+      that does not. known_differences lists the runtimes where that is not
+      possible.
+    invalid_characters: >-
+      A host whose query holds characters a URL cannot have (a space, a line
+      break, a letter outside ASCII, a % with no two hex digits after it) is
+      a configuration mistake. An SDK may encode those characters so the
+      request can be sent, and MUST leave the rest as it is.
+    browser_exception: >-
+      xfeaturehub is the one difference between SDKs for the same request: a
+      browser's EventSource cannot send the x-featurehub header. Only
+      streaming with a server-evaluated key has it.
+    fixture: >-
+      fixtures/request_urls.json (next to this file, in featurehub-sdk-docs):
+      each entry of edge gives a host, api_keys and context (attribute names
+      to values in their wire form), and the exact poll, stream,
+      browser_stream and update URLs. Entries with several api_keys have only
+      poll, and apply to SDKs that take several. Every SDK MUST have a copy
+      of it in its tests, unchanged, and pass it (conformance
+      request-urls.fixture).
   polling:
     edge_api:
       description: >-
@@ -1864,7 +1909,7 @@ featurehub_edge:
         <host>/features/<apiKey>/<featureKey>: the host as configured (a
         query string it carries is kept, after the path, without any
         parameter named like one of the SDK's, as
-        query_parameters.host_query says), the API key as it
+        request_url.steps says), the API key as it
         is (its / separators are path separators, as in streaming), and the
         feature key encoded as a path segment.
       headers: "content-type: application/json, and the extra headers (extra_headers); no x-featurehub and no sdk_version: an update is not cached and does not identify a generation"
@@ -2020,6 +2065,8 @@ conformance:
     check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming: the context is changed to ling and, before its features arrive, to orm. Neither call finishes when ling's answer comes, both do once orm's features are held, and a read has orm's value. The same when ling's request had failed and was waiting to be retried"
   - id: request-urls
     check: "against a real HTTP server, not a mocked client, comparing the request target as received: with the host <host>/edge/?tenant=a%20b&z=1&a=2&sdk_version=1, and the same without the / before the ?, polling with two keys (where several are supported) sends /edge/features?tenant=a%20b&z=1&a=2&apiKey=<first>&apiKey=<second>&contextSha=0&sdk_version=2 with the keys' / as %2F and * as it is; streaming sends /edge/features/<key>?tenant=a%20b&z=1&a=2&contextSha=0&sdk_version=2; the updater sends /edge/features/<key>/<feature key as one encoded segment>?tenant=a%20b&z=1&a=2. The features of every environment in a polling response are held"
+  - id: request-urls.fixture
+    check: "for every entry of fixtures/request_urls.json, the URL sent when polling, streaming (and in a browser) and updating is exactly the one given, and so is every snapshot client URL. Compare the request target as a real HTTP server receives it for at least the entries with a query on the host and with a context: the HTTP library may rewrite the URL the SDK built"
   - id: request-urls.escapes
     check: "as request-urls, with the host <host>/edge/?t=%7e%7E%41%2d%e0+x%20&flag&t=2: polling, streaming and the updater each send t=%7e%7E%41%2d%e0+x%20&flag&t=2 first in the query, byte for byte. The URL classes of some languages rewrite these (%7E as ~, %41 as A, %e0 as %E0, + as %20, flag as flag=)"
   - id: one-connection
