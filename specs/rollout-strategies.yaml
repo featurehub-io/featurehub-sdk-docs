@@ -33,7 +33,7 @@
 
 spec:
   name: featurehub-rollout-strategies
-  version: 2.1.2
+  version: 2.1.3
   status: >-
     2.1.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Go, Swift, Java and Dart, not all released yet, and not in Edge. 2.0.0:
@@ -42,6 +42,9 @@ spec:
     Dart (featurehub-flutter-sdk PR #30), not released yet.
     Conformance is the golden fixture
   changelog:
+    - version: 2.1.3
+      changes:
+        - "matchers.regex_vectors: \\k<name> with a named group, and \\x and \\u without their hex digits. JavaScript's behaviour, as before"
     - version: 2.1.2
       changes:
         - "matchers.regex_vectors: \\p, \\P and \\k, which are plain letters in JavaScript's patterns without flags"
@@ -525,6 +528,14 @@ matchers:
     - {pattern: '^\P{L}$', supplied: "1", result: false, shows: "not everything but a letter"}
     - {pattern: '^\k$', supplied: "k", result: true, shows: "\\k is the letter k where the pattern has no named groups"}
     - {pattern: '^\k<a>$', supplied: "k<a>", result: true, shows: "with a name after it too"}
+    - {pattern: '^(?<a>x)\k<a>$', supplied: "xx", result: true, shows: "with a named group, \\k<a> is a back reference to it"}
+    - {pattern: '^\x$', supplied: "x", result: true, shows: "\\x without two hex digits is the letter x"}
+    - {pattern: '^\x4$', supplied: "x4", result: true, shows: "one digit is not enough"}
+    - {pattern: '^\x41$', supplied: "A", result: true, shows: "with two it is the character"}
+    - {pattern: '^\u$', supplied: "u", result: true, shows: "\\u without four hex digits is the letter u"}
+    - {pattern: '^\u12$', supplied: "u12", result: true}
+    - {pattern: '^\u{2}$', supplied: "uu", result: true, shows: "and {2} after it is a repeat, not a code point"}
+    - {pattern: '^\u0041$', supplied: "A", result: true}
     # these three may differ in an SDK that documents it (matchers.regex)
     - {pattern: '^.$', supplied: "🍍", result: false, shows: ". is one UTF-16 unit, and an emoji is two"}
     - {pattern: '^..$', supplied: "🍍", result: true, shows: "so two match it"}

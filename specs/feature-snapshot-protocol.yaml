@@ -49,9 +49,15 @@
 
 spec:
   name: feature-snapshot-protocol
-  version: 2.4.1
+  version: 2.5.0
   status: implemented-in-dart
   changelog:
+    - version: 2.5.0
+      changes:
+        - "client.request.headers.precedence: an application's own If-None-Match is never sent, also when the client has no ETag. A 304 to the first request left the client with no features. It is the rule for FeatureHub Edge (featurehub-protocol.yaml featurehub_edge.extra_headers)"
+        - "server.snapshot_store.copy.out_of_date_store: a store's copy from before a rename does not change the snapshot store's copy either (featurehub-protocol.yaml 1.14.0 repository.out_of_date_store)"
+        - "encoding.snapshot_sha.renames: a known limit. No behaviour changes"
+        - "conformance: snapshot-client-if-none-match, snapshot-store-out-of-date-store"
     - version: 2.4.1
       changes:
         - "server.snapshot_store.copy.on_update: different strategies at the same version replace the feature held (featurehub-protocol.yaml 1.13.0 repository.update_rule). The copy is by id, so a renamed feature replaces itself"
@@ -254,6 +260,13 @@ encoding:
       - "header: featurehub-protocol.yaml encoding.evaluation_context.x_featurehub_header of the request's context (keys and values encoded, the encoded strings sorted, joined with \",\"), the same string contextSha (encoding.evaluation_context.context_sha) is the SHA-256 of; there is none for no context, an empty context, one with no attributes left once the null and empty ones are dropped, or the sendContext=false form"
       - "input: features_input + \"|\" + form, then, if there is a header, + \"|\" + header"
       - "sha: SHA-256 of the UTF-8 bytes of input, as 64 lowercase hex characters"
+    renames: >-
+      The sha covers no key or type, so it does not change when a FeatureHub
+      server renames a feature, or changes its type, without giving it a new
+      version (featurehub-protocol.yaml repository.renamed_feature.version).
+      Clients then get 304 and keep the old key until the version of some
+      feature changes. It is corrected in the server, by a new version for these
+      changes, and not here, as every SDK computes the same sha.
     why: >-
       encoding.sha covers ids and versions only, so on its own every context
       gets the same sha although each gets different values, and the
@@ -448,6 +461,11 @@ server:
       other_stores: >-
         Updates from other stores (redis-store, local-yaml-store, ...) are
         followed like FeatureHub's: they are the repository's features too.
+      out_of_date_store: >-
+        featurehub-protocol.yaml repository.out_of_date_store applies to the
+        copy as to the repository. A raw feature update carries what the
+        store sent, whether or not the repository applied it, so the copy
+        applies the rule itself, or takes the features from the repository.
       sha: "after every change applied to the copy, recompute encoding.sha of it (the features' SHA, and its input, for encoding.snapshot_sha)"
     ready: >-
       After its first full set (FeaturesReceived, or a seed with features).
@@ -576,7 +594,7 @@ client:
       Accept: application/json
       "<custom headers>": from configuration.headers
       If-None-Match: 'the stored ETag, only if it was stored for exactly this request URL and the context has not changed since; otherwise omitted. A context change forgets it: the repository is then Stale, and only a full set, not a 304, makes it Ready (featurehub-protocol.yaml repository.readiness)'
-      precedence: "when the client sends an If-None-Match (it has an ETag for this URL), it replaces a custom header of the same name"
+      precedence: "a custom header named If-None-Match, in any case (if-none-match), is never sent, whether or not the client has an ETag of its own to send: a 304 to a first request would leave the client with no features"
     freshness:
       description: >-
         Only for passivePolling, whose requests are unforced (activePolling
@@ -661,3 +679,7 @@ conformance:
     check: "featureSnapshot (or its equivalent) with no context and no choice made evaluates as for an empty context; with includeStrategies true it gives the strategies; with a non-empty context it evaluates for it either way; an empty context is treated as no context"
   - id: server-empty-query
     check: "a request with no query parameters gets the features evaluated as for an empty context by default, or with their strategies if the server chose that; with parameters, always evaluated for them"
+  - id: snapshot-client-if-none-match
+    check: "with a custom header If-None-Match (and if-none-match), the first request, and the first after a context change, send no If-None-Match, and a poll after a 200 with an ETag sends that ETag only"
+  - id: snapshot-store-out-of-date-store
+    check: "FeatureHub's full set has id 1, version 1 with key new, and another store then sends it at version 1 with key old, in a full set and in another run on its own: the snapshot has new, and no old"

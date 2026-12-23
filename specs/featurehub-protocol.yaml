@@ -32,7 +32,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.14.0
+  version: 1.15.0
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -49,6 +49,18 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.15.0
+      changes:
+        - "repository.renamed_feature.versions, swapped_keys, new_key_in_use: say what was left open. In the source's full set a rename is applied whatever the versions, while a lower version under the same key is still rejected; keys can be swapped within one set; a store's rejected rename changes neither key. No change for an SDK that applies a full set as 1.13.0 says"
+        - "repository.update_rule_new_context: new. The first full set after a change of context replaces everything held, whatever the versions. A feature that came at a lower version for the new user was rejected, which left the previous user's value"
+        - "repository.out_of_date_store.context_change: new. A change of context starts the rule again: a feature held for the previous user was kept in place of the store's copy for the new one"
+        - "providers.context_change.requests.superseded and transport.context_of_features.changed_back: each change of context counts on its own, so after a change from a to b and back to a, what was asked for the first a is still for an earlier context. Comparing headers does not show this"
+        - "providers.context_change.invalid_context.applies_to: only providers that send the context, as its conformance check says"
+        - "conformance: superseded-rejection also has the old answer handled during the change, client-default-headers has the exception extra_headers.client_defaults allows, and context-and-sha-match says how to know that the test works"
+    - version: 1.14.1
+      changes:
+        - "repository.out_of_date_store.key_in_use: new. A renamed feature keeps its key when the store's set still has another feature with it"
+        - "conformance: renamed-feature-store covers it"
     - version: 1.14.0
       changes:
         - "repository.out_of_date_store: new. Once FeatureHub has sent its features, a store's copy at the version held, with another key or type, does not undo the rename or change of type"
@@ -740,6 +752,12 @@ repository:
     (Same-version replacement is needed because a server-evaluated feature
     changes value/v without a version change when the context changes, and
     a stored/local feature may differ in id or type.)
+  update_rule_new_context: >-
+    With a source that is sent the context, the first full set after a change
+    of context (a store's included) replaces everything held, whatever the
+    versions. The features held are the previous user's, and a set for the
+    new one can have an older version (from a cache, or a store): rejecting
+    it would leave one user's value for another.
   update_rule_other_feature: >-
     A feature's id never changes, so an incoming feature with a held one's
     key and a different id is another feature: the held one was deleted, and
@@ -764,13 +782,26 @@ repository:
       A feature is its id, and its key can change. When a feature arrives,
       in a full set or on its own, whose id is held under another key, it is
       that feature renamed: update_rule compares it with the feature held
-      under that id, a different key counting as a difference. If it is
+      under that id, a different key counting as a difference (versions). If it is
       applied, the new key holds it and the old key holds nothing, as if
       its feature had been deleted (unless the same full set has another
       feature with that key). If it is rejected, as when a late update from before the
       rename has a lower version, nothing changes: the old key MUST NOT get
-      the feature back. In a full set from the source there is no such
-      late update, and the set is applied whatever the keys were.
+      the feature back.
+    versions: >-
+      On its own, and in a store's full set, a renamed feature with a lower
+      version than the one held is rejected. In a full set from the source
+      there is no such late update, so it is applied whatever the versions:
+      the set says which key the feature has. This is only for a feature
+      whose key differs from the one held. One with the same key and id and
+      a lower version is rejected in a full set too (update_rule).
+    swapped_keys: >-
+      One full set can rename several features, and one can take a key
+      another has given up, a -> b and b -> a included. A key is free if the
+      feature holding it is renamed by the same set, so the order of the set
+      MUST NOT matter: work out where every feature goes before changing
+      any. A feature the set only leaves out does not free its key in a
+      store's set, which may be out of date (update_rule_other_feature).
     version: >-
       FeatureHub servers have not given a feature a new version when it is
       renamed or its type changes, so either can arrive at the version already
@@ -781,8 +812,9 @@ repository:
       set corrects it.
     new_key_in_use: >-
       If the new key already holds a feature with another id,
-      update_rule_other_feature applies to that one as well, and a single
-      feature it rejects changes neither key.
+      update_rule_other_feature applies to that one as well, and if it
+      rejects the renamed feature, on its own or in a store's full set,
+      neither key changes: both features held stay as they are.
     code_holding_the_keys: >-
       Code may have asked for either key first (a handle, a listener). The
       handle for the new key MUST give the feature's value from then on, and
@@ -799,6 +831,21 @@ repository:
       kept as it is, under its key, and a full set from the store counts as
       containing it, so it is not removed. A held-back update
       (catch-and-release) counts as held.
+    key_in_use: >-
+      A store's full set may also have another feature, with another id, under
+      the key a kept feature was renamed to: one that had the key before, and
+      was deleted. The kept feature stays, whatever the versions and the
+      order of the set, and the other one is ignored. This is for a kept
+      feature whose key differs from the store's; if only its type does,
+      update_rule_other_feature applies, as the other one may have been made
+      again.
+    context_change: >-
+      With a source that is sent the context, FeatureHub's full set has to be
+      for the current context: a change of context starts this rule again, as
+      if FeatureHub had sent nothing, until its full set for the new one.
+      Until then the features held are the previous user's, and keeping one
+      in place of the store's copy for the new user would give one user's
+      value to another.
     otherwise: >-
       A store's newer version is applied, rename included. Before FeatureHub
       has sent a full set, update_rule and renamed_feature apply as they are.
@@ -845,6 +892,10 @@ transport:
       header): the transport takes one receiver for each request or
       connection, and notifies through it. It ignores everything once the
       context has moved on.
+    changed_back: >-
+      Each change counts on its own: after a change from a to b and back to
+      a, what belongs to the first a is still for an earlier context, and is
+      ignored. Count the changes, as the first and last headers are equal.
     without_it: >-
       notify called directly stays valid, for transports already written and
       for sources that are not sent the context, and counts as for the
@@ -1179,9 +1230,12 @@ providers:
         been sent, and nor are its 236 or edge.stale a stale environment. The
         new context's request is made regardless, and finds out for itself
         if the key is bad or the environment stale. This goes for a
-        connection's bye and its retries too.
+        connection's bye and its retries too. The context has changed from
+        the moment the change starts, not once the transport has been told
+        of it, and each change counts on its own
+        (transport.context_of_features.changed_back).
     invalid_context:
-      applies_to: "client-side providers, which the OpenFeature SDK gives one context at a time. A server-side provider's resolution with such a context is an INVALID_CONTEXT error and affects nothing else"
+      applies_to: "client-side providers that send the context, which the OpenFeature SDK gives one context at a time. One that evaluates locally has nothing to fetch, so only the resolutions are INVALID_CONTEXT. A server-side provider's resolution with such a context is an INVALID_CONTEXT error and affects nothing else"
       rule: >-
         A context FeatureHub cannot represent (encoding.evaluation_context)
         makes the provider report ERROR with INVALID_CONTEXT, and every
@@ -1194,8 +1248,8 @@ providers:
         timeout: no CONTEXT_CHANGED, READY or ERROR for it. As far as the
         application knows, the invalid context is the current one.
       at_initialisation: >-
-        Initialisation fails with INVALID_CONTEXT, not PROVIDER_FATAL. A
-        provider that sends the context has then not started: the next valid
+        Initialisation fails with INVALID_CONTEXT, not PROVIDER_FATAL. The
+        provider has then not started: the next valid
         context starts it, as initialisation would, so a rejection before
         any features is PROVIDER_FATAL, not STALE.
       next_valid_context: >-
@@ -2281,9 +2335,9 @@ conformance:
   - id: late-delete
     check: "holding key ling-orm with id 2, a delete with key ling-orm and id 1 leaves it; one with id 2 removes it, and so does one with only the key. The same when the SDK itself held id 1 first, and it was deleted, left out of a full set or replaced, before id 2 came with the same key"
   - id: context-and-sha-match
-    check: "server-evaluated key, polling and (where supported) streaming, against a real server that records every request: the context is changed to ling and at once to orm, and again with 1 to 30 ms between the changes. In every request received, contextSha is the SHA-256 of that request's own x-featurehub header (or xfeaturehub parameter), those that were soon abandoned included. Repeat it with the SHA made slow, where it is asynchronous"
+    check: "server-evaluated key, polling and (where supported) streaming, against a real server that records every request: the context is changed to ling and at once to orm, and again with 1 to 30 ms between the changes. In every request received, contextSha is the SHA-256 of that request's own x-featurehub header (or xfeaturehub parameter), those that were soon abandoned included. Repeat it with the SHA made slow, where it is asynchronous. Check that the test works: it has to fail when the header is read separately from the SHA (a change that cancels its request at once can keep the bad one from ever being sent)"
   - id: superseded-rejection
-    check: "server-evaluated key, polling and (where supported) streaming: ling's request is in flight, the context changes to orm, and ling's request is then answered with a 403 (and, in another run, a 236 or edge.stale). connection_failed and environment_stale are not raised, orm's request is made, and orm's features are held. If orm's is rejected too, connection_failed is raised"
+    check: "server-evaluated key, polling and (where supported) streaming: ling's request is in flight, the context changes to orm, and ling's request is then answered with a 403 (and, in another run, a 236 or edge.stale). connection_failed and environment_stale are not raised, orm's request is made, and orm's features are held. If orm's is rejected too, connection_failed is raised. In another run the old answer is handled during the change: after the repository has been told of orm and before the transport has"
   - id: transport-late-features
     check: "a custom transport that is sent the context, using the form that names it: features, a failure and a stale for ling given after the context has changed to orm change nothing, and orm's features are then applied. (SDKs with threads) with many late notifications given while the context changes 1000 times, none is ever resolved as the new context's"
   - id: strategies-only-change
@@ -2295,13 +2349,15 @@ conformance:
   - id: renamed-feature-late-update
     check: "holding id 1 with key new and version 2, a single feature with id 1, key old and version 1 changes nothing: old still has no value"
   - id: renamed-feature-store
-    check: "FeatureHub's full set has id 1, version 1 with key new. A store then sends a full set, and in another run a single feature, with id 1, version 1 and key old: new keeps its value, old has none, and no listener is called. The same with the key unchanged and another type: the type held stays. Then the store sends id 1 at version 2 with key newer: newer has the value and new has none. With the store's features first, FeatureHub's full set with key new renames the store's"
+    check: "FeatureHub's full set has id 1, version 1 with key new. A store then sends a full set, and in another run a single feature, with id 1, version 1 and key old: new keeps its value, old has none, and no listener is called. The same with the key unchanged and another type: the type held stays. Then the store sends id 1 at version 2 with key newer: newer has the value and new has none. With the store's features first, FeatureHub's full set with key new renames the store's. Also with the store's full set having id 1, version 1, key old and id 2, key new, at version 1 and at version 5, in either order, where FeatureHub's set had only id 1 with key new: new keeps id 1's value and old has none. Where the source is sent the context: FeatureHub's set for ling has id 1, version 1, key new, the context changes to orm, and a store then sends orm's features with id 1, version 1, key old: ling's value is not given to orm under either key"
+  - id: new-context-older-version
+    check: "holding a feature at version 5 for ling, the context changes to orm, and orm's full set, from FeatureHub and in another run from a store, has it at version 4: orm's value is used. A second full set with version 3 then changes nothing"
   - id: invalid-context
     check: "(client-side providers that send the context) a change to an invalid context while a valid one is pending: ERROR with INVALID_CONTEXT, and nothing when the pending features arrive or its time runs out; resolutions are INVALID_CONTEXT; the valid context given again reports CONTEXT_CHANGED and resolves. Initialising with an invalid context fails with INVALID_CONTEXT and makes no request, and a 403 to the next valid context's first request is PROVIDER_FATAL"
   - id: same-context-repeated
     check: "(client-side providers that send the context) waitForReady is 2 s and the server is slow: a change to orm, and the same change 1 s later. Both end about 2 s after the first, with one request made. The same change after that waits a full 2 s"
   - id: client-default-headers
-    check: "(SDKs that take an HTTP client) x-featurehub, If-None-Match and Last-Event-ID set as the client's default headers are not sent, polling or streaming, and the SDK's own values are sent when it has them"
+    check: "(SDKs that take an HTTP client) x-featurehub, If-None-Match and Last-Event-ID set as the client's default headers are not sent, polling or streaming, and the SDK's own values are sent when it has them. Where the client gives no way to leave a default out (featurehub_edge.extra_headers.client_defaults), only the second part applies"
   - id: same-context-asked-again
     check: "polling, server-evaluated key: a second request for the new context while the first is in flight completes only once its features are held; after a failed request, with an interval of 0, asking for the context again makes a request, and nothing else does"
   - id: bounded-waits
