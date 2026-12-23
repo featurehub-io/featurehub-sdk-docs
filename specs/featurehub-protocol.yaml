@@ -32,7 +32,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.13.1
+  version: 1.14.0
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -49,6 +49,11 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.14.0
+      changes:
+        - "repository.out_of_date_store: new. Once FeatureHub has sent its features, a store's copy at the version held, with another key or type, does not undo the rename or change of type"
+        - "repository.renamed_feature.version: a FeatureHub server may give a renamed feature a new version. SDKs MUST NOT rely on it, as older servers do not"
+        - "conformance: renamed-feature-store"
     - version: 1.13.1
       changes:
         - "repository.renamed_feature.version: FeatureHub renames a feature without giving it a new version, so a rename comes at the version already held. The rule is the same; conformance renamed-feature now tests it at the same version too"
@@ -767,8 +772,10 @@ repository:
       the feature back. In a full set from the source there is no such
       late update, and the set is applied whatever the keys were.
     version: >-
-      FeatureHub does not give a feature a new version when it is renamed, so
-      a rename normally arrives at the version already held. A late single
+      FeatureHub servers have not given a feature a new version when it is
+      renamed or its type changes, so either can arrive at the version already
+      held. A server MAY give it one, in every environment, as the id is the
+      same in all of them; an SDK MUST work with both. Without one, a late single
       update from before the rename can then have that version too, and
       cannot be told from another rename: it is applied, and the next full
       set corrects it.
@@ -783,6 +790,27 @@ repository:
       its listeners are called too. Listeners stay with the key they were
       added for. A provider reports both keys in CONFIGURATION_CHANGED.
     held_back: "updates held by catch-and-release follow the same rule"
+  out_of_date_store:
+    rule: >-
+      Once FeatureHub (any source that is not a store's: feature-store.yaml
+      raw_feature_updates.sources) has sent a full set, a feature from a
+      store, in a full set or on its own, whose id is held at the same
+      version with another key or type is out of date. The feature held is
+      kept as it is, under its key, and a full set from the store counts as
+      containing it, so it is not removed. A held-back update
+      (catch-and-release) counts as held.
+    otherwise: >-
+      A store's newer version is applied, rename included. Before FeatureHub
+      has sent a full set, update_rule and renamed_feature apply as they are.
+      It does not apply to the only source of a read-only configuration
+      (feature-store.yaml read_only.repository.full_sets).
+    why: >-
+      The two copies have the same id and version, so nothing in them says
+      which is newer. A shared store is not rewritten for a change with no new
+      version (feature-store.yaml redis_store.write.same_sha), so it can hold
+      the old key until the feature next changes. Without this rule, a refresh
+      made because another feature changed gives the old key its value back,
+      and leaves the new key with none.
 
 # ---------------------------------------------------------------------------
 # 4. Transport contract (pluggable sources: WebSockets, other SSE clients, ...)
@@ -2266,6 +2294,8 @@ conformance:
     check: "the application asks for old and new first, and listens to both; old is held with id 1 and version 1. Then id 1 comes with key new and version 2, in one run as a full set and in another as a single feature: new has the value, old has none, and both listeners are called once. The same with the new key at version 1, as FeatureHub sends it. A delete of id 1, with either key, then leaves neither with a value"
   - id: renamed-feature-late-update
     check: "holding id 1 with key new and version 2, a single feature with id 1, key old and version 1 changes nothing: old still has no value"
+  - id: renamed-feature-store
+    check: "FeatureHub's full set has id 1, version 1 with key new. A store then sends a full set, and in another run a single feature, with id 1, version 1 and key old: new keeps its value, old has none, and no listener is called. The same with the key unchanged and another type: the type held stays. Then the store sends id 1 at version 2 with key newer: newer has the value and new has none. With the store's features first, FeatureHub's full set with key new renames the store's"
   - id: invalid-context
     check: "(client-side providers that send the context) a change to an invalid context while a valid one is pending: ERROR with INVALID_CONTEXT, and nothing when the pending features arrive or its time runs out; resolutions are INVALID_CONTEXT; the valid context given again reports CONTEXT_CHANGED and resolves. Initialising with an invalid context fails with INVALID_CONTEXT and makes no request, and a 403 to the next valid context's first request is PROVIDER_FATAL"
   - id: same-context-repeated

@@ -32,7 +32,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.5.3
+  version: 1.6.0
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -41,6 +41,12 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.6.0
+      changes:
+        - "repository_rules store-does-not-undo-renames: new. A store's copy from before a rename or a change of type does not replace FeatureHub's at the same version (featurehub-protocol.yaml 1.14.0 repository.out_of_date_store)"
+        - "redis_store.refresh_keeps_renames: new, for memcache_store too. A refresh keeps the copy FeatureHub sent when the stored one has the same version"
+        - "redis_store.write.same_sha: a FeatureHub server that gives a renamed feature a new version does not have this limit. The SHA is unchanged"
+        - "conformance: store-does-not-undo-renames, redis-refresh-keeps-renames, memcache-refresh-keeps-renames"
     - version: 1.5.3
       changes:
         - "redis_store.write.same_sha: which changes the stored SHA does not show. No behaviour changes"
@@ -213,6 +219,12 @@ repository_rules:
       value, v, lock (l), id, type or strategies differ (see featurehub-protocol.yaml
       repository.update_rule), so FeatureHub's feature replaces a store's
       even when the store gave it the same version.
+  - id: store-does-not-undo-renames
+    rule: >-
+      Once FeatureHub has sent a full set, a store's feature at the version
+      held, with another key or type, is out of date and changes nothing (see
+      featurehub-protocol.yaml repository.out_of_date_store). It is the
+      exception to same-version-replacement.
   - id: deletes-clear-held-updates
     only_with: catch_and_release
     rule: a delete also discards any update for that feature held back by catch-and-release
@@ -336,6 +348,12 @@ redis_store:
     write was given up, see write_given_up. Where the repository tells its
     listeners of an update some time after it is made, allow for one the
     store has not been told of yet.
+  refresh_keeps_renames: >-
+    When a refresh sets known_features and notifies the repository, a feature
+    FeatureHub has sent this process stays as it was sent if the stored copy
+    has the same version: the stored one may be from before a rename or a
+    change of type. A newer stored copy is used. Otherwise the old key would
+    be in known_features, and be written if Redis is later found empty.
   write_given_up:
     why: >-
       After the last attempt the repository has an update that Redis does
@@ -389,9 +407,12 @@ redis_store:
       is not written, and a reader does not look for it. FeatureHub gives a
       feature a new version whenever its value, lock or strategies change,
       application, portfolio and feature group strategies included, so those
-      always arrive. It does not when the feature is renamed or its type
-      changes: a shared store (Redis or Memcache) keeps the old key or type
-      until the feature next changes.
+      always arrive. FeatureHub servers have not given one when the feature is
+      renamed or its type changes: with those a shared store (Redis or
+      Memcache) keeps the old key or type until the feature next changes, and
+      a process that only reads the store does too. It is corrected in the
+      server, by a new version for these changes, and not here: the SHA is
+      shared by every SDK using the store, so it MUST NOT change.
     merge: "the stored features without the removed ids, then each incoming feature replacing an older copy (or added): by id, incoming wins only if strictly newer (a missing feature counts as version -1). A feature only in Redis, which another process wrote, is kept"
     undelivered: >-
       What is written, or found already there, may include features another
@@ -536,6 +557,7 @@ memcache_store:
     (as Ruby does). If the repository has had no full set yet, refresh again
     as soon as the waiting write is done, as redis_store does. If a write
     was given up, see write_given_up.
+  refresh_keeps_renames: as redis_store.refresh_keeps_renames
   write_given_up: "as redis_store.write_given_up, for features and removals alike"
   serialisation: >-
     All operations of a store run one at a time, and updates in the order the
@@ -815,6 +837,8 @@ conformance:
   - {id: redis-refresh-records-stored, check: "a full set from FeatureHub is waiting to be written when a refresh reads Redis, which has a feature another process added and the set leaves out: once the set is written the feature is gone from Redis"}
   - {id: redis-single-update-first, check: "a single update that arrives before the stored features are loaded: the repository has the stored set and that feature once the store has started, without waiting for refreshInterval"}
   - {id: redis-removal-given-up, check: "a deletion, or a full set that leaves a feature out, whose write was given up: after another process writes a set that still has the feature, a refresh does not bring it back and writes nothing, and the next update that is written removes it. It is kept if another process has stored a newer version, or if FeatureHub sends it again. Also with two writes given up: version 3 of the feature, then a full set that leaves it out. Another process's version 3 does not come back. Nor does a newer version that the given-up write itself read"}
+  - {id: store-does-not-undo-renames, check: "featurehub-protocol.yaml conformance renamed-feature-store"}
+  - {id: redis-refresh-keeps-renames, check: "Redis holds id 1 at version 1 with key old, and FeatureHub's full set has it at version 1 with key new. Another process then writes a newer version of another feature: after the refresh that feature is new, new still has its value, and old has none"}
   - {id: local-storage-per-context, check: "for a server-evaluated key, features stored for one context are not loaded by a start with another (it stays not ready), and after a context change features are stored for the new context"}
   - {id: redis-refuses, check: "no attach without an API key, with a server-evaluated key, or with several API keys; a refreshInterval of 0 or less is a validation error"}
   - {id: store-updates-tell-listeners, only_with: catch_and_release, check: "with catch-and-release on and FeatureHub not having answered, a store's second full set changes a value: the listeners are told once"}
@@ -825,6 +849,7 @@ conformance:
   - {id: memcache-featurehub-only, check: "features another store supplied are not written to Memcache"}
   - {id: memcache-undelivered, check: "as redis-undelivered"}
   - {id: memcache-refresh-keeps-newer, check: "as redis-refresh-keeps-newer"}
+  - {id: memcache-refresh-keeps-renames, check: "as redis-refresh-keeps-renames"}
   - {id: memcache-refresh-records-stored, check: "as redis-refresh-records-stored"}
   - {id: memcache-single-update-first, check: "as redis-single-update-first. As remember sets known_features after a write, it does not show whether the repository has had a full set: track that separately"}
   - {id: memcache-removal-given-up, check: "as redis-removal-given-up"}
