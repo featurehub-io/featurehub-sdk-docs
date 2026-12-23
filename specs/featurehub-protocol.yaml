@@ -32,9 +32,9 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.11.0
+  version: 1.11.1
   sdk_version: 2
-  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.11.0's in JavaScript, not all released yet"
+  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.11.1's in JavaScript, not all released yet"
   known_differences:   # accepted for now, with the version that corrects them
     - sdk: Ruby 2.3.0
       corrected_in: 3.0.0
@@ -49,6 +49,11 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.11.1
+      changes:
+        - "featurehub_edge.request_url.query_encode: a ' in a query is %27, not '. JavaScript's fetch and EventSource, and Rust's reqwest, always send it so. The x-featurehub header and contextSha do not change"
+        - "featurehub_edge.request_url.invalid_characters: says exactly which characters in the host's query are encoded, as fetch does, and that every SDK does the same; out_of_scope: paths with /../"
+        - "featurehub_edge.request_url.steps: a server named features (http://features) keeps its name: only a /features in the path is removed. Taken literally, 1.11.0 left http: of it. fixtures/request_urls.json has entries for all of these"
     - version: 1.11.0
       changes:
         - "featurehub_edge.request_url: the one way to build every request's URL, step by step, so every SDK hits the same cache entry. It settles what the SDKs did differently: every / at the end of the host is removed, and a /features there; empty parts of the host's query are dropped; the SDK's own names are compared decoded and case-sensitively; a fragment is dropped; and xfeaturehub is encoded as encodeURIComponent does"
@@ -1335,12 +1340,19 @@ featurehub_edge:
     steps:
       - "fragment: drop the host's first # and everything after it"
       - "split the rest at the first ? into the base and the host's query (none if there is no ?)"
-      - "base: remove every / at its end. If it then ends in /features, remove that, and again every / at its end (a host may be given with it). The base is otherwise as given"
+      - "base: remove every / at its end. If it then ends in /features, and not in ://features, remove that, and again every / at its end (a host may be given with it). Only a segment of the path is ever removed: http://features is a server named features, and stays as it is, and http://features/features becomes it. The base is otherwise as given"
+      - "characters: remove every tab, line feed and carriage return from the host's query, then encode those in invalid_characters"
       - "host's parameters: split the host's query at each &. Drop each empty part, and each whose name is one of the SDK's: apiKey, contextSha, sdk_version and xfeaturehub, compared exactly (case-sensitive). The name is the text before the part's first =, or all of it, decoded (%XX, and + as a space); one that cannot be decoded is compared as written. Keep the rest, in the order given and each byte for byte: never decoded and encoded again, sorted, grouped, or given an = it did not have"
       - "path: /features when polling; /features/<API key> when streaming, the key as it is, neither / nor * encoded; /features/<API key>/<feature key> for the updater, the feature key encoded by encodeURIComponent"
-      - "SDK's parameters: apiKey=<key> for each key, in the order the application gave them (polling only); contextSha=<sha>; sdk_version=2; and in a browser streaming with a context, xfeaturehub=<the x-featurehub header>. The updater has none of them. Each value is encoded by encodeURIComponent"
+      - "SDK's parameters: apiKey=<key> for each key, in the order the application gave them (polling only); contextSha=<sha>; sdk_version=2; and in a browser streaming with a context, xfeaturehub=<the x-featurehub header>. The updater has none of them. Each value is encoded by query_encode"
       - "URL: the base, the path, and, if there are any parameters, ? and the host's parameters then the SDK's, joined by &. No parameters, no ?"
     encode_uri_component: "as encoding.evaluation_context.x_featurehub_header.query_component_encode: UTF-8, then every byte except A-Z a-z 0-9 - _ . ! ~ * ' ( ) as %XX, in uppercase hex. A space is %20, never +. So a client-evaluated key is default%2F<environment id>%2F<key>*<rest>"
+    query_encode: >-
+      encode_uri_component, and then every ' as %27. fetch, EventSource and
+      other URL classes that follow the WHATWG URL standard always send a '
+      in a query as %27, so it is the one form every SDK can send. It is for
+      query strings only: the x-featurehub header, and so the contextSha
+      made from it, keep the ' (encoding.evaluation_context).
     context_sha: "query_parameters.context_sha: 0 for a client-evaluated key, whatever the context, and for a context with no values"
     nothing_else: >-
       The SDK adds no other parameter: none that names the SDK, its language
@@ -1353,10 +1365,15 @@ featurehub_edge:
       that does not. known_differences lists the runtimes where that is not
       possible.
     invalid_characters: >-
-      A host whose query holds characters a URL cannot have (a space, a line
-      break, a letter outside ASCII, a % with no two hex digits after it) is
-      a configuration mistake. An SDK may encode those characters so the
-      request can be sent, and MUST leave the rest as it is.
+      In the host's query, exactly these are encoded, as %XX of their UTF-8
+      bytes in uppercase hex: a space, the control characters (U+0000 to
+      U+001F, and U+007F), " ' < > and everything outside ASCII. Everything
+      else is sent as given, a % that starts no escape and { } | ^ ` [ ] \
+      included. It is what fetch does, which a JavaScript SDK cannot change.
+    out_of_scope: >-
+      A host's path with /./, /../ or characters a path cannot have is a
+      configuration mistake. URL classes treat it differently, and the SDKs
+      need not agree on it.
     browser_exception: >-
       xfeaturehub is the one difference between SDKs for the same request: a
       browser's EventSource cannot send the x-featurehub header. Only

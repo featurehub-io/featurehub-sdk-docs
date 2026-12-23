@@ -49,9 +49,12 @@
 
 spec:
   name: feature-snapshot-protocol
-  version: 2.3.0
+  version: 2.3.1
   status: implemented-in-dart
   changelog:
+    - version: 2.3.1
+      changes:
+        - "client.request.url_construction: a ' in a name or value is %27, as fetch always sends it, and the characters of the URL's own query are treated as in featurehub-protocol.yaml 1.11.1"
     - version: 2.3.0
       changes:
         - "client.request.url_construction: every SDK builds the same URL for the same context, as a cache in front of the snapshot server keys on it. The context's attributes are sorted by name (userkey is no longer first), and encoded as encodeURIComponent does (a space is %20, not +); the URL's own query is kept byte for byte, less empty parts. The order and the encoding were not specified, and the SDKs differed"
@@ -554,8 +557,8 @@ client:
     url_construction:
       - if send_context is false, or the context has no attributes, use url unchanged (no trailing "?")
       - "otherwise: drop the url's first # and everything after it, and split the rest at the first ? into the base (left as it is, a trailing / included) and the url's own query"
-      - "the url's own parameters: split its query at each &, and drop each empty part and each with the name of one of the context's attributes (names decoded and compared exactly, as featurehub-protocol.yaml featurehub_edge.request_url.steps). Keep the rest in order, byte for byte"
-      - "the context's parameters: its attributes (map of name -> list of strings, see featurehub-protocol.yaml encoding.evaluation_context) that have at least one value, sorted by their encoded names (ordinal comparison), each value as <name>=<value>, a list repeating the name with its values in the order given. Names and values are encoded by featurehub-protocol.yaml featurehub_edge.request_url.encode_uri_component"
+      - "the url's own parameters: treat its characters as featurehub-protocol.yaml featurehub_edge.request_url.invalid_characters says (tabs and line breaks removed first), split its query at each &, and drop each empty part and each with the name of one of the context's attributes (names decoded and compared exactly, as featurehub-protocol.yaml featurehub_edge.request_url.steps). Keep the rest in order, byte for byte"
+      - "the context's parameters: its attributes (map of name -> list of strings, see featurehub-protocol.yaml encoding.evaluation_context) that have at least one value, sorted by their encoded names (ordinal comparison), each value as <name>=<value>, a list repeating the name with its values in the order given. Names and values are encoded by featurehub-protocol.yaml featurehub_edge.request_url.query_encode (encodeURIComponent, with a ' as %27)"
       - "the URL is the base, ?, the url's own parameters and then the context's, joined by &, sent exactly as built"
     fixture: "the snapshot entries of fixtures/request_urls.json. Every SDK with a snapshot client MUST pass them (featurehub-protocol.yaml conformance request-urls.fixture)"
     example:
