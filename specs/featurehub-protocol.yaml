@@ -32,9 +32,9 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.11.1
+  version: 1.12.0
   sdk_version: 2
-  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.11.1's in JavaScript, not all released yet"
+  status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet"
   known_differences:   # accepted for now, with the version that corrects them
     - sdk: Ruby 2.3.0
       corrected_in: 3.0.0
@@ -49,6 +49,10 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.12.0
+      changes:
+        - "featurehub_edge.request_url.invalid_characters: { } | ^ ` [ ] \\ and a % that starts no escape in the host's query are encoded too. 1.11.1 sent them as given, as fetch does, but Jersey, Ruby's URI and Swift's Foundation on Linux cannot; every SDK can send them encoded"
+        - "fixtures/request_urls.json: those characters, every character sent as given, and a snapshot URL with no context"
     - version: 1.11.1
       changes:
         - "featurehub_edge.request_url.query_encode: a ' in a query is %27, not '. JavaScript's fetch and EventSource, and Rust's reqwest, always send it so. The x-featurehub header and contextSha do not change"
@@ -1365,11 +1369,14 @@ featurehub_edge:
       that does not. known_differences lists the runtimes where that is not
       possible.
     invalid_characters: >-
-      In the host's query, exactly these are encoded, as %XX of their UTF-8
-      bytes in uppercase hex: a space, the control characters (U+0000 to
-      U+001F, and U+007F), " ' < > and everything outside ASCII. Everything
-      else is sent as given, a % that starts no escape and { } | ^ ` [ ] \
-      included. It is what fetch does, which a JavaScript SDK cannot change.
+      In the host's query, only these are sent as given: A-Z a-z 0-9
+      - . _ ~ ! $ ( ) * + , ; = : @ / ? & and a % followed by two hex
+      digits. Every other character is encoded, as %XX of its UTF-8 bytes in
+      uppercase hex: a space, control characters, " ' < > { } | ^ ` [ ] \,
+      everything outside ASCII, and a % that starts no escape (%25). The SDK
+      encodes them itself, and MUST NOT leave it to its HTTP library: some
+      libraries encode more of them than others, but all send an escape as
+      it is.
     out_of_scope: >-
       A host's path with /./, /../ or characters a path cannot have is a
       configuration mistake. URL classes treat it differently, and the SDKs

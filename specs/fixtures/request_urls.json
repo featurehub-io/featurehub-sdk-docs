@@ -271,11 +271,23 @@
       "api_keys": ["default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm"],
       "context": {},
       "x_featurehub": null,
-      "poll": "https://edge.example.com/edge/features?q=it%27s%20%22%E0%B8%A5%E0%B8%B4%E0%B8%87%22%3Cb%3E&r={a}|^`[1]\\&s=100%&t=%zz&u=%7e%41+%e0&apiKey=default%2F3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11%2Fling*orm&contextSha=0&sdk_version=2",
-      "stream": "https://edge.example.com/edge/features/default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm?q=it%27s%20%22%E0%B8%A5%E0%B8%B4%E0%B8%87%22%3Cb%3E&r={a}|^`[1]\\&s=100%&t=%zz&u=%7e%41+%e0&contextSha=0&sdk_version=2",
-      "browser_stream": "https://edge.example.com/edge/features/default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm?q=it%27s%20%22%E0%B8%A5%E0%B8%B4%E0%B8%87%22%3Cb%3E&r={a}|^`[1]\\&s=100%&t=%zz&u=%7e%41+%e0&contextSha=0&sdk_version=2",
+      "poll": "https://edge.example.com/edge/features?q=it%27s%20%22%E0%B8%A5%E0%B8%B4%E0%B8%87%22%3Cb%3E&r=%7Ba%7D%7C%5E%60%5B1%5D%5C&s=100%25&t=%25zz&u=%7e%41+%e0&apiKey=default%2F3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11%2Fling*orm&contextSha=0&sdk_version=2",
+      "stream": "https://edge.example.com/edge/features/default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm?q=it%27s%20%22%E0%B8%A5%E0%B8%B4%E0%B8%87%22%3Cb%3E&r=%7Ba%7D%7C%5E%60%5B1%5D%5C&s=100%25&t=%25zz&u=%7e%41+%e0&contextSha=0&sdk_version=2",
+      "browser_stream": "https://edge.example.com/edge/features/default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm?q=it%27s%20%22%E0%B8%A5%E0%B8%B4%E0%B8%87%22%3Cb%3E&r=%7Ba%7D%7C%5E%60%5B1%5D%5C&s=100%25&t=%25zz&u=%7e%41+%e0&contextSha=0&sdk_version=2",
       "feature_key": "kwong_pastry",
-      "update": "https://edge.example.com/edge/features/default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm/kwong_pastry?q=it%27s%20%22%E0%B8%A5%E0%B8%B4%E0%B8%87%22%3Cb%3E&r={a}|^`[1]\\&s=100%&t=%zz&u=%7e%41+%e0"
+      "update": "https://edge.example.com/edge/features/default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm/kwong_pastry?q=it%27s%20%22%E0%B8%A5%E0%B8%B4%E0%B8%87%22%3Cb%3E&r=%7Ba%7D%7C%5E%60%5B1%5D%5C&s=100%25&t=%25zz&u=%7e%41+%e0"
+    },
+    {
+      "name": "every character a query can have is sent as given",
+      "host": "https://edge.example.com/edge/?q=-._~!$()*+,;:@/?=az09",
+      "api_keys": ["default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm"],
+      "context": {},
+      "x_featurehub": null,
+      "poll": "https://edge.example.com/edge/features?q=-._~!$()*+,;:@/?=az09&apiKey=default%2F3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11%2Fling*orm&contextSha=0&sdk_version=2",
+      "stream": "https://edge.example.com/edge/features/default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm?q=-._~!$()*+,;:@/?=az09&contextSha=0&sdk_version=2",
+      "browser_stream": "https://edge.example.com/edge/features/default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm?q=-._~!$()*+,;:@/?=az09&contextSha=0&sdk_version=2",
+      "feature_key": "kwong_pastry",
+      "update": "https://edge.example.com/edge/features/default/3f6b1c1e-0a51-4b6e-9c55-2f5f0a5d1b11/ling*orm/kwong_pastry?q=-._~!$()*+,;:@/?=az09"
     },
     {
       "name": "tabs and line breaks are removed",
@@ -431,6 +443,12 @@
       "request": "https://my.app/api/features?app=web&"
     },
     {
+      "name": "no context, with characters a query cannot have",
+      "url": "https://my.app/api/features?q=a b'{1}|100%&&u=%7e#top",
+      "context": {},
+      "request": "https://my.app/api/features?q=a%20b%27%7B1%7D%7C100%25&&u=%7e"
+    },
+    {
       "name": "sorted by name, a list repeats the name",
       "url": "https://my.app/api/features?app=web",
       "context": {
@@ -492,7 +510,7 @@
       "context": {
         "userkey": ["O'Neil"]
       },
-      "request": "https://my.app/api/features?q=it%27s%20%22%E0%B8%A5%E0%B8%B4%E0%B8%87%22&r={a}|100%&u=%7e%41&userkey=O%27Neil"
+      "request": "https://my.app/api/features?q=it%27s%20%22%E0%B8%A5%E0%B8%B4%E0%B8%87%22&r=%7Ba%7D%7C100%25&u=%7e%41&userkey=O%27Neil"
     },
     {
       "name": "a fragment is never sent",
