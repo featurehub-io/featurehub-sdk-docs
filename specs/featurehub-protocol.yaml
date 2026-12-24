@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.17.0
+  version: 1.18.0
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -64,6 +64,15 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.18.0
+      changes:
+        - "featurehub_edge.request_url.in_logs: new. No log, error or event message has a URL's query, user and password, or API key. They can hold the user's context and tokens"
+        - "polling_transport.passive_polling.awaiting_features: any wait for a context's features asks again once an interval, not only an initialisation with no time limit. Where resolutions are serialised no other read can ask, so one failed request could hold them all up"
+        - "polling_transport.passive_polling.awaiting_with_zero_interval: new. With an interval of 0 a resolution stops waiting once the request has failed, as nothing asks again"
+        - "featurehub_edge.polling.responses 236: one whose body cannot be read is an error, and polling carries on. body already said so"
+        - "providers.initialisation.cancelled: new. An application that cancels its wait has the same provider as after a timeout"
+        - "providers.initialisation.after_shutdown: new. Initialising again after shutdown is optional, but where it is not supported it is an error. The .NET provider gave none, and every flag was PROVIDER_NOT_READY"
+        - "conformance: urls-in-logs, waiting-asks-again, waiting-zero-interval, stale-unreadable-body, cancelled-initialisation, initialise-after-shutdown"
     - version: 1.17.0
       changes:
         - "repository.update_rule_new_context.changed_by_a_listener: new. A full set being applied when a listener changes the context is the previous context's, and does not end the wait for the new one's. JavaScript took it for the new context's; Rust and .NET already behaved this way"
@@ -574,8 +583,16 @@ polling_transport:
       Only a read makes a passive client ask, so otherwise one failed request
       would be the last. Where the OpenFeature SDK answers
       PROVIDER_NOT_READY itself during initialisation, no read reaches the
-      provider, so an initialisation with no time limit asks again itself,
-      once an interval.
+      provider, and where resolutions are serialised none gets past the one
+      that waits. So whatever waits for features, an initialisation or a
+      resolution whose context has changed, asks again itself, at most once
+      an interval, for as long as it waits. Shutdown ends the wait at once: a
+      resolution is then PROVIDER_NOT_READY.
+    awaiting_with_zero_interval: >-
+      With an interval of 0, passive or active, nothing asks again
+      (interval.zero_polls_once). A resolution waiting for its context's
+      features MUST NOT go on waiting once their request has failed: it is
+      PROVIDER_NOT_READY at once, and so are later ones for that context.
     failure_backoff: after a failed request, no unforced request until now + interval
     zero_interval: "refreshIfStale does nothing after the first request (interval.zero_polls_once)"
   context_changed:
@@ -1502,6 +1519,17 @@ providers:
       default until the application set the provider again. With passive
       polling a resolution asks for them
       (polling_transport.passive_polling.awaiting_features).
+    cancelled: >-
+      Where the platform lets the application cancel its wait for
+      initialisation (.NET's CancellationToken, say), that ends the wait and
+      nothing else. The provider is as after_a_timeout: its connection and
+      stores carry on, and it becomes READY when features arrive.
+    after_shutdown: >-
+      An SDK MAY let a provider that has been shut down be initialised again.
+      It then starts afresh, with a new connection. One that does not MUST
+      make that initialisation fail with an error saying that a new provider
+      is needed. It MUST NOT appear to succeed and leave every flag
+      PROVIDER_NOT_READY.
     covers_start: >-
       The time starts before the transport's start (and a context change's
       first request) and includes it: a start that awaits its first request
@@ -1666,6 +1694,17 @@ featurehub_edge:
       it, which is steps; nothing is left to an SDK's language or libraries.
       It covers every GET (polling and streaming), and the updater's PUT is
       built in the same way.
+    in_logs: >-
+      Nothing an SDK logs, at any level, trace and debug included, and no
+      error or event message it gives the application, may contain a URL's
+      query, its user and password, or an API key, which a streaming URL and
+      the updater's have in their path. A query can hold the user's context
+      (xfeaturehub in a browser, or a snapshot request's attributes) and a
+      token of the application's. The host is enough to find the problem, with
+      the rest of the path where that has no key. This goes for every URL:
+      FeatureHub's, featuresUrl, and one inside another library's error or
+      event, which many HTTP clients put there: remove it, or log only what
+      kind of error it is.
     steps:
       - "fragment: drop the host's first # and everything after it"
       - "split the rest at the first ? into the base and the host's query (none if there is no ?)"
@@ -1834,6 +1873,9 @@ featurehub_edge:
           load the features as for 200, then stop polling for good and
           markEnvironmentStale(). Not a failure and not a lost connection:
           readiness goes from Ready to Stale and the provider reports STALE, permanently.
+          If the body cannot be read (body) it is an error like any other:
+          the environment is not marked stale, and the next poll retries.
+          Stopping would leave an SDK with no features for good.
       - {status: "4xx", action: "the key is rejected: notify(failure), stop polling. Every 4xx, 429 included (unlike the snapshot client, which retries 429)"}
       - {status: "other, or a network error / timeout", action: "an error; the next poll retries"}
     etag:
@@ -2406,6 +2448,18 @@ conformance:
     check: "a full set, and a single feature, with the version, value, v, id and type held and another lock: the feature is locked, and its listeners are told once"
   - id: passive-asks-again
     check: "passive polling and a server that answers 503 to the first request, then features: a flag read before the interval has passed makes no request, the first read after it makes one, and the flag then has its value. The same for a context change whose request failed, for a provider, and for the SDK used directly"
+  - id: waiting-asks-again
+    check: "server-evaluated key, passive polling, a wait longer than the interval, and one user whose plan changes from free to paid: the request for paid is answered with a 503, and later ones with features. The one resolution waiting asks again after an interval, not before, and has the paid plan's value. With no time limit too, where one is possible. Shutting down during the wait ends it at once, with PROVIDER_NOT_READY"
+  - id: waiting-zero-interval
+    check: "as waiting-asks-again, with an interval of 0, passive and active: the resolution is PROVIDER_NOT_READY as soon as the request has failed, and so is a second one, long before waitForReady"
+  - id: stale-unreadable-body
+    check: "a 236 whose body is not JSON, then a 236 with features: after the first the environment is not stale and polling carries on; after the second the features are held, and polling has stopped"
+  - id: urls-in-logs
+    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Neither the logs nor any error or event message has the password, the query, the context or the key"
+  - id: cancelled-initialisation
+    check: "where initialisation can be cancelled: cancelled before any features, and FeatureHub then answers: the provider becomes READY and flags resolve"
+  - id: initialise-after-shutdown
+    check: "a provider is initialised, shut down and initialised again: flags resolve, or the second initialisation fails with an error that says to create a new provider"
   - id: direct-context-change
     check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming, and a server that is slow to answer: the call that changes the context does not finish before the new features arrive, and a read then has the new value; meanwhile readiness is Stale, and a read gives what the documentation says. When streaming, with a server that never answers it finishes at its limit, and features that arrive later are used"
   - id: direct-context-change-limit

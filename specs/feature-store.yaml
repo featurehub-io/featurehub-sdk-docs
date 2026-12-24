@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.8.0
+  version: 1.9.0
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,13 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.9.0
+      changes:
+        - "yaml.store.after_featurehub: new. A YAML store created or loaded once FeatureHub has sent its features is ignored. It removed every feature that is not in the file"
+        - "store.provider_lifecycle: a provider closes only the stores that attached to it. Closing one that had refused, as it was another provider's, stopped it for that provider"
+        - "redis_store.write: known_features = what was written, as memcache_store.remember does. A feature another process had deleted came back once Redis was emptied"
+        - "redis_store.attach.on_error.like_attaching, and memcache_store.attach.on_error: the first read that succeeds after an attach that failed also removes what FeatureHub's full set leaves out, as attaching does. on_error only said that the set is written"
+        - "conformance: yaml-after-featurehub, store-refused-stays-open, redis-emptied-after-merge, store-late-first-read"
     - version: 1.8.0
       changes:
         - "local_storage_store.context_changed_while_attaching: new. What a store loads for a context that has since changed does not make the provider ready, and is not resolved for the new context. Dart did both; JavaScript already behaved this way"
@@ -198,6 +205,7 @@ store:
     - "the provider attaches its stores, in order, after registering its interceptors and before starting its connection, so stored features are available at once"
     - "a store's full set makes the repository ready; the provider's wait for readiness then returns at once, and a polling connection makes its first request in the background"
     - "the provider closes its stores on shutdown, and when initialisation fails for good (the connection was rejected, or its start failed). One that is only not ready in time keeps them, and its connection (featurehub-protocol.yaml providers.initialisation.after_a_timeout)"
+    - "it closes only the stores that attached to it. A store that refused, or failed, to attach may be another provider's, which goes on using it"
 
 # ---------------------------------------------------------------------------
 # 2. Raw feature updates (what a store follows)
@@ -385,6 +393,15 @@ redis_store:
       optional. If only single features have arrived (known_features is
       null) they are merged with what is stored, and not written if nothing
       is.
+    like_attaching: >-
+      That first read, whether it is a refresh's or the first step of a write
+      for an update or a deletion, does what attaching would have done: if
+      known_features is a full set of FeatureHub's, what was read becomes
+      last_features and the set is handled as a FeaturesReceived. The stored
+      features it leaves out are therefore removed, not kept, and not given
+      to the repository. It can remove a feature another process added while
+      this one had lost both the store and FeatureHub, which comes back when a
+      process next writes it from FeatureHub, as in on_update.FeaturesReceived.
   refresh: >-
     Read the sha key; if set and different from last_sha, set last_sha and
     load the features (last_features, and notify). It only reads: if Redis
@@ -460,11 +477,19 @@ redis_store:
       - "  base = stored; if Redis holds no features: known_features, else last_features; if both are null: UNWATCH; done, with nothing written"
       - "  to_write = merge(incoming, base, removed)"
       - "  sha = SHA(to_write), computed by the store (featurehub-protocol.yaml encoding.sha)"
-      - "  if there are stored features and current == sha (nothing changes: ours are the same, or all older): UNWATCH; last_sha = sha, or none (undelivered); last_features = to_write; done"
+      - "  if there are stored features and current == sha (nothing changes: ours are the same, or all older): UNWATCH; last_sha = sha, or none (undelivered); last_features = to_write; known_features = to_write (known_after_a_write); done"
       - "  MULTI; SET <sha key> sha; SET <features key> JSON(to_write); EXEC"
-      - "  if EXEC succeeded: last_sha = sha, or none (undelivered); last_features = to_write; done"
+      - "  if EXEC succeeded: last_sha = sha, or none (undelivered); last_features = to_write; known_features = to_write (known_after_a_write); done"
       - "  else (another process wrote in between) wait backoff and try again"
       - "after the last attempt: log severe and give up"
+    known_after_a_write: >-
+      What was written is what to write again if Redis loses it: it is without
+      what other processes removed, and has what they added. Updates received
+      since the write began still count, and so do ones that could not be
+      written (write_given_up), and a feature FeatureHub sent this process at
+      the same version keeps the key and type it was sent with
+      (refresh_keeps_renames). It is no longer the repository's set, which
+      undelivered compares with: track that separately.
     same_sha: >-
       The SHA covers ids and versions only, so a change with no new version
       is not written, and a reader does not look for it. FeatureHub gives a
@@ -597,7 +622,7 @@ memcache_store:
       - run refresh
       - every refreshInterval, run refresh
     complete_when: "the first refresh is done, so stored features are available before the connection starts"
-    on_error: "Memcache out of reach: log it, and still follow updates, as it may come back"
+    on_error: "Memcache out of reach: log it, and still follow updates, as it may come back. The first read that succeeds then does what attaching would have, removals included: redis_store.attach.on_error and like_attaching"
   read: >-
     gets the item: the stored features and the CAS token. No item: no
     features, no token. A value that is unreadable (not JSON, not an array,
@@ -812,6 +837,15 @@ yaml:
   store:   # LocalYamlFeatureStore
     source: local-yaml-store
     reads: once, when attached (or when load is called)
+    after_featurehub: >-
+      Once FeatureHub has sent a full set, whatever the context, a YAML
+      store's features are ignored: nothing changes, no listener is told, raw
+      feature update listeners included, and it SHOULD log a warning. As a
+      full set they would remove every feature that is not in the file, and
+      with polling FeatureHub does not send those again until something
+      changes. The result is the same as creating the store first, as
+      FeatureHub's set replaces the file's. A failure alone (a rejected key)
+      is not a full set, so the file's features are then used.
     feature_per_entry:
       id: "the first 8 hex digits of SHA-256(UTF-8 key), lowercase"
       key: the entry's key
@@ -907,6 +941,9 @@ conformance:
   - {id: redis-removal-given-up, check: "a deletion, or a full set that leaves a feature out, whose write was given up: after another process writes a set that still has the feature, a refresh does not bring it back and writes nothing, and the next update that is written removes it. It is kept if another process has stored a newer version, or if FeatureHub sends it again. Also with two writes given up: version 3 of the feature, then a full set that leaves it out. Another process's version 3 does not come back. Nor does a newer version that the given-up write itself read"}
   - {id: store-does-not-undo-renames, check: "featurehub-protocol.yaml conformance renamed-feature-store"}
   - {id: redis-refresh-keeps-renames, check: "Redis holds id 1 at version 1 with key old, and FeatureHub's full set has it at version 1 with key new. Another process then writes a newer version of another feature: after the refresh that feature is new, new still has its value, and old has none"}
+  - {id: redis-emptied-after-merge, check: "this process holds features 1 and 2; another deletes 1 and adds 3; this one, which has not refreshed since, writes a newer 2. Redis is emptied, and this one writes a newer 2 again: Redis has 2 and 3, not 1. A refresh then gives the repository 3 (undelivered)"}
+  - {id: store-late-first-read, check: "Redis or Memcache cannot be read while the store attaches, and FeatureHub sends a full set. Once it can be read: if it is empty, the next refresh writes the set, with no new update from FeatureHub; if it has a feature the set leaves out, that is removed, and the repository is not given it, whether a refresh, an update, a full set or a deletion comes first"}
+  - {id: store-refused-stays-open, check: "where a store object can be given to two providers: the second is refused, and shutting it down leaves the store working for the first"}
   - {id: local-storage-per-context, check: "for a server-evaluated key, features stored for one context are not loaded by a start with another (it stays not ready), and after a context change features are stored for the new context"}
   - {id: store-nothing-valid, check: "with features held, the store's item becomes [{}] with a new SHA (Redis, Memcache, and either in read-only mode): the features stay as they were, and are replaced once the item is repaired, with the same SHA. With browser storage, an item {\"a\":{}} leaves the provider not ready"}
   - {id: local-storage-late-update, check: "one user, a server-evaluated key: the free plan's full set arrives, and a listener told of it changes the plan to paid at once. The set is not in the paid plan's item: a start with the paid plan is not ready until FeatureHub answers"}
@@ -941,5 +978,6 @@ conformance:
   - {id: read-only-refuses, only_for: read_only.applies_to, check: "read_only.configuration.validation_errors; and an apiKey and a store without a host, with read-only not asked for, is still an error"}
   - {id: read-only-store-wins, only_for: read_only.applies_to, check: "another store notifies a full set with a higher version of a feature the shared store has: the shared store's value is resolved. A feature deleted and made again in the store (same key, new id, lower version) has its new value after the next refresh"}
   - {id: yaml-ids, check: "yaml.store.id_vectors"}
+  - {id: yaml-after-featurehub, check: "a YAML store created after FeatureHub's full set: every feature and value stays as it was, no listener is told, and flags only in the file are FLAG_NOT_FOUND. The same while the one user's change of plan is awaited: readiness stays Stale. After a rejected key with no features, the file's are used"}
   - {id: yaml-pairing, check: "the store and interceptor together: values from the file, edits picked up, FeatureHub's features replacing the store's"}
   - {id: interceptor-unknown-key, check: "an interceptor matching a key with no feature resolves FLAG_NOT_FOUND"}
