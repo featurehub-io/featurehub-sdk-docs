@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.7.1
+  version: 1.8.0
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,10 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.8.0
+      changes:
+        - "local_storage_store.context_changed_while_attaching: new. What a store loads for a context that has since changed does not make the provider ready, and is not resolved for the new context. Dart did both; JavaScript already behaved this way"
+        - "conformance: local-storage-context-changed-while-attaching"
     - version: 1.7.1
       changes:
         - "memcache_store.read and conformance memcache-unreadable: they said that a value with any entry that is not an object is ignored, which contradicted repository_rules store-set-with-nothing-valid. Such an entry is skipped, and the valid features beside it are used"
@@ -295,6 +299,14 @@ local_storage_store:
     - "read the item (for a key that sends the context, the item of the context the provider starts with: target.contextHeader); if it is absent, unreadable or not a JSON object, or has nothing valid (repository_rules store-set-with-nothing-valid), start empty (no error)"
     - otherwise notify(features, the stored features, source = local-session-store)
     - follow raw feature updates
+  context_changed_while_attaching: >-
+    Attaching can take time (working out the key, or a storage that answers
+    later), and the one user's own context may change before it is done, their
+    plan from free to paid, say. What was read is then the free plan's: it
+    MUST NOT make the provider ready for the paid plan, nor be resolved as the
+    paid plan's. The provider waits for the paid plan's features. This goes
+    for any store that keeps each context's features apart, an application's
+    own included.
   on_update:   # events from other sources
     context: "for a key that sends the context, the item is the current context's (the repository's client context when the update arrives); when the context has changed, there is no map for the new item until its full set"
     which_context: >-
@@ -898,6 +910,7 @@ conformance:
   - {id: local-storage-per-context, check: "for a server-evaluated key, features stored for one context are not loaded by a start with another (it stays not ready), and after a context change features are stored for the new context"}
   - {id: store-nothing-valid, check: "with features held, the store's item becomes [{}] with a new SHA (Redis, Memcache, and either in read-only mode): the features stay as they were, and are replaced once the item is repaired, with the same SHA. With browser storage, an item {\"a\":{}} leaves the provider not ready"}
   - {id: local-storage-late-update, check: "one user, a server-evaluated key: the free plan's full set arrives, and a listener told of it changes the plan to paid at once. The set is not in the paid plan's item: a start with the paid plan is not ready until FeatureHub answers"}
+  - {id: local-storage-context-changed-while-attaching, check: "one user, a server-evaluated key, the free plan's features in browser storage and FeatureHub not answering: the plan changes to paid while the store is still attaching. The provider does not become ready with the free plan's features, and resolves none of them as the paid plan's. Once FeatureHub answers, the paid plan's are used"}
   - {id: local-storage-no-lone-feature, check: "a single update before the full set (at the start, and after the user's plan has changed) stores nothing"}
   - {id: redis-refuses, check: "no attach without an API key, with a server-evaluated key, or with several API keys; a refreshInterval of 0 or less is a validation error"}
   - {id: store-updates-tell-listeners, only_with: catch_and_release, check: "with catch-and-release on and FeatureHub not having answered, a store's second full set changes a value: the listeners are told once"}
