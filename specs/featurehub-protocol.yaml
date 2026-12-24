@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.18.0
+  version: 1.19.0
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -64,6 +64,12 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.19.0
+      changes:
+        - "providers.initialisation.only_request_failed: new. With a polling interval of 0, initialisation fails as soon as its request has. It waited for its whole time, or for good with no time limit"
+        - "providers.initialisation.after_shutdown: where OpenFeature does not let initialisation give the error, every flag's error says that a new provider is needed. The .NET SDK does not initialise such a provider again, and Rust's initialise returns nothing"
+        - "featurehub_edge.request_url.in_logs: names three more ways out, each found in an SDK: an error page that repeats the URL, a URL parser's error, and the error for an invalid Redis URL"
+        - "conformance: initialisation-zero-interval; urls-in-logs and initialise-after-shutdown cover the above"
     - version: 1.18.0
       changes:
         - "featurehub_edge.request_url.in_logs: new. No log, error or event message has a URL's query, user and password, or API key. They can hold the user's context and tokens"
@@ -1529,7 +1535,17 @@ providers:
       It then starts afresh, with a new connection. One that does not MUST
       make that initialisation fail with an error saying that a new provider
       is needed. It MUST NOT appear to succeed and leave every flag
-      PROVIDER_NOT_READY.
+      PROVIDER_NOT_READY with nothing to say why. Where the platform's
+      OpenFeature SDK gives no way to do that (it skips the initialisation of
+      a provider it has seen, or takes no result from it), every flag's error
+      message MUST say that a new provider is needed.
+    only_request_failed: >-
+      With a polling interval of 0, passive or active, nothing asks again
+      (polling_transport.interval.zero_polls_once), so initialisation MUST
+      fail as soon as that request has, whatever is left of its time and
+      whether the key is server- or client-evaluated. The provider is then as
+      after_a_timeout: a store can still bring features, and it becomes READY
+      if one does. A rejected key is PROVIDER_FATAL, as ever.
     covers_start: >-
       The time starts before the transport's start (and a context change's
       first request) and includes it: a start that awaits its first request
@@ -1704,7 +1720,10 @@ featurehub_edge:
       the rest of the path where that has no key. This goes for every URL:
       FeatureHub's, featuresUrl, and one inside another library's error or
       event, which many HTTP clients put there: remove it, or log only what
-      kind of error it is.
+      kind of error it is. Look too at the error for a body that cannot be
+      read, as a server's error page can repeat the URL and JSON parsers quote
+      what they were given; at a URL parser's error, which often has the whole
+      URL; and at a store's address, whose password is as secret.
     steps:
       - "fragment: drop the host's first # and everything after it"
       - "split the rest at the first ? into the base and the host's query (none if there is no ?)"
@@ -2455,11 +2474,13 @@ conformance:
   - id: stale-unreadable-body
     check: "a 236 whose body is not JSON, then a 236 with features: after the first the environment is not stale and polling carries on; after the second the features are held, and polling has stopped"
   - id: urls-in-logs
-    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Neither the logs nor any error or event message has the password, the query, the context or the key"
+    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
   - id: cancelled-initialisation
     check: "where initialisation can be cancelled: cancelled before any features, and FeatureHub then answers: the provider becomes READY and flags resolve"
   - id: initialise-after-shutdown
-    check: "a provider is initialised, shut down and initialised again: flags resolve, or the second initialisation fails with an error that says to create a new provider"
+    check: "a provider is initialised, shut down and initialised again: flags resolve, or the second initialisation fails with an error that says to create a new provider. Where OpenFeature gives no way to fail it, every flag's error says so"
+  - id: initialisation-zero-interval
+    check: "an interval of 0, passive and active, with a server- and a client-evaluated key, and a 503: initialisation fails as soon as the request has, long before waitForReady"
   - id: direct-context-change
     check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming, and a server that is slow to answer: the call that changes the context does not finish before the new features arrive, and a read then has the new value; meanwhile readiness is Stale, and a read gives what the documentation says. When streaming, with a server that never answers it finishes at its limit, and features that arrive later are used"
   - id: direct-context-change-limit
