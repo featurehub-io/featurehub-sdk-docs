@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.6.0
+  version: 1.7.0
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,16 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.7.0
+      changes:
+        - "repository_rules store-set-with-nothing-valid: new. A stored set that has entries, but no valid feature ([{}], say), is unreadable. It was taken for an empty set, which removed every feature. The .NET SDK already did this"
+        - "redis_store.unreadable: new. last_sha is not set to the SHA of features that could not be read, so that they are loaded once repaired"
+        - "local_storage_store.on_update.which_context: an update is stored for the context it was evaluated for, though the context has changed by the time the store is told of it"
+        - "local_storage_store.on_update.FeatureReceived: not stored until there is a full set for the item, as it would be loaded as if it were every feature"
+        - "conformance: store-nothing-valid, local-storage-late-update, local-storage-no-lone-feature"
+    - version: 1.6.1
+      changes:
+        - "redis_store.write.same_sha: with keys passed from one feature to another, the store can hold a key twice for a while. No behaviour changes"
     - version: 1.6.0
       changes:
         - "repository_rules store-does-not-undo-renames: new. A store's copy from before a rename or a change of type does not replace FeatureHub's at the same version (featurehub-protocol.yaml 1.14.0 repository.out_of_date_store)"
@@ -217,6 +227,15 @@ raw_feature_updates:
 repository_rules:
   - id: store-features-are-features
     rule: a store's full set is applied like any other (update rule, missing features removed, repository ready)
+  - id: store-set-with-nothing-valid
+    rule: >-
+      What a store reads that has entries, but not one valid feature (as
+      featurehub-protocol.yaml repository defines one: [{}] or [null], say),
+      is unreadable, not an empty set. It MUST NOT be notified, and the
+      features held stay. Entries that are not valid beside ones that are, are
+      skipped as usual, and a stored [] (or {} in browser storage) is an empty
+      set. This goes for every store that reads what was stored: Redis,
+      Memcache and browser storage, and in read-only mode.
   - id: store-features-do-not-start-catch-and-release
     only_with: catch_and_release
     rule: >-
@@ -270,13 +289,21 @@ local_storage_store:
     key: https://edge.example.com/features/default/a1b2c3/key
     value: '{"fv-pastry":{"id":"fv-pastry","key":"kwong-pastry","l":false,"version":2,"type":"STRING","value":"mango"}}'
   attach:
-    - "read the item (for a key that sends the context, the item of the context the provider starts with: target.contextHeader); if it is absent, unreadable or not a JSON object, start empty (no error)"
+    - "read the item (for a key that sends the context, the item of the context the provider starts with: target.contextHeader); if it is absent, unreadable or not a JSON object, or has nothing valid (repository_rules store-set-with-nothing-valid), start empty (no error)"
     - otherwise notify(features, the stored features, source = local-session-store)
     - follow raw feature updates
   on_update:   # events from other sources
-    context: "for a key that sends the context, the item is the current context's (the repository's client context when the update arrives); when the context has changed, the map starts empty for the new item"
+    context: "for a key that sends the context, the item is the current context's (the repository's client context when the update arrives); when the context has changed, there is no map for the new item until its full set"
+    which_context: >-
+      The update belongs to the context the repository had when it received
+      it. Where stores are told of updates later (a microtask, an
+      asynchronous stream), the same user's context may have changed by
+      then, their plan from free to paid, say. The update MUST NOT be stored
+      in the new context's item: a start with the paid plan would resolve the
+      free plan's values. Store it in the earlier context's item, or drop it.
+      Working out the key when the store is told is not enough.
     FeaturesReceived: replace the whole map with the new set
-    FeatureReceived: set map[id] = the feature
+    FeatureReceived: "set map[id] = the feature. If there is no map yet (no full set, stored or received, for this item) store nothing: a lone feature would be loaded as if it were every feature. The next full set has it"
     FeatureDeleted: remove map[id]
     then: write the item; a write failure (storage full or disabled) is logged and ignored
   difference_from_typescript: a deleted feature is removed from storage; the TypeScript store keeps it, so a reload could bring a deleted flag back
@@ -351,6 +378,12 @@ redis_store:
     may hold features that have since been deleted, so what Redis has lost is
     written by the next update from FeatureHub, never by a refresh, including
     one made on reconnecting to Redis.
+  unreadable: >-
+    Features that cannot be read (not JSON, not an array, or
+    repository_rules store-set-with-nothing-valid) change nothing, at attach
+    and at a refresh, and last_sha is not set to their SHA: a repaired set
+    can have the same one, and has to be loaded. A write treats them as lost,
+    and writes the whole set.
   refresh_must_not_replace_newer: >-
     A refresh MUST NOT take from the repository what FeatureHub has sent. If
     an update from FeatureHub is waiting to be written, set only
@@ -425,7 +458,11 @@ redis_store:
       always arrive. FeatureHub servers have not given one when the feature is
       renamed or its type changes: with those a shared store (Redis or
       Memcache) keeps the old key or type until the feature next changes, and
-      a process that only reads the store does too. It is corrected in the
+      a process that only reads the store does too. If one renamed feature
+      took a key another gave up, and only the first has changed since, the
+      store holds that key twice, and a reader can take the out of date one
+      (featurehub-protocol.yaml repository.update_rule_other_feature) until
+      the other changes too. It is corrected in the
       server, by a new version for these changes, and not here: the SHA is
       shared by every SDK using the store, so it MUST NOT change.
     merge: "the stored features without the removed ids, then each incoming feature replacing an older copy (or added): by id, incoming wins only if strictly newer (a missing feature counts as version -1). A feature only in Redis, which another process wrote, is kept"
@@ -702,7 +739,7 @@ read_only:
     steps:
       - "Redis: GET the sha key; if it is absent, or is last_sha, done. Otherwise read the sha and features keys together (MGET), so that they belong together. An SDK MAY read both together every time. On a Redis Cluster MGET fails (CROSSSLOT), as the keys are in different slots: GET the sha, then the features. Writers there set the features first, so what is read is never older than its sha, and anything newer has a new sha for the next refresh to find"
       - "Memcache: get the item, and compute its SHA"
-      - "features that are missing or unreadable (memcache_store.read; the same for Redis; a JSON null is unreadable, not an empty set): change nothing, and look again next time"
+      - "features that are missing or unreadable (memcache_store.read; the same for Redis; a JSON null is unreadable, not an empty set; so is [{}]: repository_rules store-set-with-nothing-valid): change nothing, and look again next time"
       - "if the SHA is not last_sha: last_sha = the SHA read with them, and notify(features, them, source = the store's own)"
     failure: "log it, keep the features held, and try again after refreshInterval, with a new connection if the client library has given up on the old one. Neither a failure nor a store that has lost its features makes a ready repository stale, failed or empty"
   never_writes: >-
@@ -855,6 +892,9 @@ conformance:
   - {id: store-does-not-undo-renames, check: "featurehub-protocol.yaml conformance renamed-feature-store"}
   - {id: redis-refresh-keeps-renames, check: "Redis holds id 1 at version 1 with key old, and FeatureHub's full set has it at version 1 with key new. Another process then writes a newer version of another feature: after the refresh that feature is new, new still has its value, and old has none"}
   - {id: local-storage-per-context, check: "for a server-evaluated key, features stored for one context are not loaded by a start with another (it stays not ready), and after a context change features are stored for the new context"}
+  - {id: store-nothing-valid, check: "with features held, the store's item becomes [{}] with a new SHA (Redis, Memcache, and either in read-only mode): the features stay as they were, and are replaced once the item is repaired, with the same SHA. With browser storage, an item {\"a\":{}} leaves the provider not ready"}
+  - {id: local-storage-late-update, check: "one user, a server-evaluated key: the free plan's full set arrives, and a listener told of it changes the plan to paid at once. The set is not in the paid plan's item: a start with the paid plan is not ready until FeatureHub answers"}
+  - {id: local-storage-no-lone-feature, check: "a single update before the full set (at the start, and after the user's plan has changed) stores nothing"}
   - {id: redis-refuses, check: "no attach without an API key, with a server-evaluated key, or with several API keys; a refreshInterval of 0 or less is a validation error"}
   - {id: store-updates-tell-listeners, only_with: catch_and_release, check: "with catch-and-release on and FeatureHub not having answered, a store's second full set changes a value: the listeners are told once"}
   - {id: memcache-format, check: "read with a plain memcached connection, the item has flags 0 and is a JSON array of the features, even when large enough for the client to compress and with a client whose defaults serialise, compress and expire; no other item is written"}
