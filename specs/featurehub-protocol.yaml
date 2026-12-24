@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.16.1
+  version: 1.17.0
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -64,6 +64,10 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.17.0
+      changes:
+        - "repository.update_rule_new_context.changed_by_a_listener: new. A full set being applied when a listener changes the context is the previous context's, and does not end the wait for the new one's. JavaScript took it for the new context's; Rust and .NET already behaved this way"
+        - "conformance: context-changed-by-a-listener"
     - version: 1.16.1
       changes:
         - "repository.renamed_feature.versions, new_key_in_use: name the exception that out_of_date_store.otherwise and update_rule_other_feature already did: in read-only mode the shared store is the source, so its renames are applied whatever the versions. No behaviour changes"
@@ -798,6 +802,14 @@ repository:
       Such an update has not been applied, so when streaming, no event id is
       kept for Last-Event-ID between the change and that full set: Edge
       would take it that the client has everything up to it.
+    changed_by_a_listener: >-
+      A listener (of a feature, readiness or new features) that is told of a
+      full set may change the context there and then, the user's plan from
+      free to paid, say, while the set is still being applied. That set is
+      the previous context's: it MUST NOT count as the new context's first
+      full set. Once it has been applied, readiness is Stale, not Ready, the
+      new context's features are still awaited, and until_then applies until
+      its own full set arrives.
   update_rule_other_feature: >-
     A feature's id never changes, so an incoming feature with a held one's
     key and a different id is another feature: the held one was deleted, and
@@ -2436,6 +2448,8 @@ conformance:
     check: "holding the features for a user's plan free, the plan changes to paid, and a single feature with a newer version, and a delete, arrive for paid before its full set, from the source and in another run from a store, with catch-and-release on and off where supported: the features held are unchanged and no listener is called. A failure then stops the source, and going back to free still resolves the values for free. In another run the full set for paid arrives instead, and single updates after it are applied. The same with an empty full set for free: it stays empty. When streaming, a connection lost before the full set for paid, after a single feature, a delete or an ack that had an id, is made again with no Last-Event-ID"
   - id: another-user-refused
     check: "server-evaluated key, with the features held for a user: a context with another user key, one with none (a sign-out) and, for an anonymous user, one with a user key (a sign-in) are each refused, with no request made, readiness unchanged, neither user key in the message, and the features still served to the original user (client-side: once that user's context is given again, with nothing fetched). An empty user key is the same as none. The user's plan changing is accepted. Client-side: another user's context given while initialising ends in ERROR, not READY. Server-side: initialised with no user key, the first resolution's user is accepted and another's is not, also when that first resolution was PROVIDER_NOT_READY. A client-evaluated key accepts them all"
+  - id: context-changed-by-a-listener
+    check: "a listener told of the free plan's full set changes the user's plan to paid at once, with a readiness listener and with a feature listener: readiness is Stale, a wait for the paid plan's features does not end until its full set arrives, and that set replaces everything held, though its versions are lower"
   - id: invalid-context
     check: "(client-side providers that send the context) a change to an invalid context while a valid one is pending: ERROR with INVALID_CONTEXT, and nothing when the pending features arrive or its time runs out; resolutions are INVALID_CONTEXT; the valid context given again reports CONTEXT_CHANGED and resolves. Initialising with an invalid context fails with INVALID_CONTEXT and makes no request, and a 403 to the next valid context's first request is PROVIDER_FATAL"
   - id: same-context-repeated

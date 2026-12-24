@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.7.0
+  version: 1.7.1
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,9 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.7.1
+      changes:
+        - "memcache_store.read and conformance memcache-unreadable: they said that a value with any entry that is not an object is ignored, which contradicted repository_rules store-set-with-nothing-valid. Such an entry is skipped, and the valid features beside it are used"
     - version: 1.7.0
       changes:
         - "repository_rules store-set-with-nothing-valid: new. A stored set that has entries, but no valid feature ([{}], say), is unreadable. It was taken for an empty set, which removed every feature. The .NET SDK already did this"
@@ -585,8 +588,9 @@ memcache_store:
     on_error: "Memcache out of reach: log it, and still follow updates, as it may come back"
   read: >-
     gets the item: the stored features and the CAS token. No item: no
-    features, no token. A value that is not a JSON array of objects: no
-    features, but keep the token, so that a write can replace it.
+    features, no token. A value that is unreadable (not JSON, not an array,
+    or repository_rules store-set-with-nothing-valid): no features, but keep
+    the token, so that a write can replace it.
   remember: "remember(features): last_sha = SHA(features); last_features = features; known_features = features"
   undelivered: >-
     As redis_store.write.undelivered: after a write, or finding nothing to
@@ -912,7 +916,7 @@ conformance:
   - {id: memcache-lost-race, check: "another process's write, or an eviction, between the read and the add or cas: the store reads again, and both processes' features are in the item"}
   - {id: memcache-contention, check: "several processes at once, each raising the version of a feature of its own: the item ends with every feature at its last version"}
   - {id: memcache-eviction, check: "a refresh that finds no item notifies nothing; updates that could not be written while Memcache was down are in the item the next update writes"}
-  - {id: memcache-unreadable, check: "a value that is not a JSON array of objects is ignored at attach, and replaced by the next full set"}
+  - {id: memcache-unreadable, check: "a value that is not a JSON array, or that has entries but no valid feature, is ignored at attach, and replaced by the next full set. With [null, <a valid feature>] the valid feature is loaded"}
   - {id: memcache-gives-up, check: "after retryUpdateCount attempts the store logs and stops; a set the client reports as too large is tried once"}
   - {id: memcache-order, check: "updates reach the store one at a time, in the order the repository received them"}
   - {id: memcache-close, check: "after close updates are not written, a backoff wait ends early, and a client the user supplied stays open"}
