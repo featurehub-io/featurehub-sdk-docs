@@ -1,3 +1,18 @@
+# =============================================================================
+# ABSOLUTE RULE: A SERVER-EVALUATED KEY IS FOR ONE USER.
+#
+# One configuration / connection / provider with a server-evaluated key MUST
+# NEVER be used for more than one user. Every other user MUST have a new one:
+# when somebody else signs in, close it and create another. The one user may
+# change their own context (their plan or country, say), and MUST wait for the
+# new results. A server handling many users uses a client-evaluated key.
+#
+# Nothing in these specifications, in an SDK's documentation, or in its tests
+# and examples may show or assume two users sharing one. Every "change of
+# context" is one user's own attributes changing.
+# (featurehub-protocol.yaml providers.context_change.single_context.one_user)
+# =============================================================================
+#
 # FeatureHub rollout strategy evaluation: a machine-readable specification.
 #
 # How a feature's rollout strategies are applied to an evaluation context, so
@@ -33,7 +48,7 @@
 
 spec:
   name: featurehub-rollout-strategies
-  version: 2.1.3
+  version: 2.1.4
   status: >-
     2.1.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Go, Swift, Java and Dart, not all released yet, and not in Edge. 2.0.0:
@@ -42,6 +57,9 @@ spec:
     Dart (featurehub-flutter-sdk PR #30), not released yet.
     Conformance is the golden fixture
   changelog:
+    - version: 2.1.4
+      changes:
+        - "matchers.regex_vectors: \\u{2} in a character class, and after an escaped backslash. JavaScript's behaviour, as before"
     - version: 2.1.3
       changes:
         - "matchers.regex_vectors: \\k<name> with a named group, and \\x and \\u without their hex digits. JavaScript's behaviour, as before"
@@ -535,6 +553,8 @@ matchers:
     - {pattern: '^\u$', supplied: "u", result: true, shows: "\\u without four hex digits is the letter u"}
     - {pattern: '^\u12$', supplied: "u12", result: true}
     - {pattern: '^\u{2}$', supplied: "uu", result: true, shows: "and {2} after it is a repeat, not a code point"}
+    - {pattern: '^[\u{2}]$', supplied: "2", result: true, shows: "in a character class it is the letters: u, {, 2 and }"}
+    - {pattern: '^\\u{2}$', supplied: "\\uu", result: true, shows: "after an escaped backslash, u is only a letter"}
     - {pattern: '^\u0041$', supplied: "A", result: true}
     # these three may differ in an SDK that documents it (matchers.regex)
     - {pattern: '^.$', supplied: "🍍", result: false, shows: ". is one UTF-16 unit, and an emoji is two"}

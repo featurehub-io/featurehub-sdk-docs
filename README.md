@@ -18,6 +18,16 @@ test vectors; the reference implementation is the Dart SDK,
 | [`feature-store.yaml`](specs/feature-store.yaml) | Feature stores (browser storage, Redis, Memcache, local YAML, and the server SDK's snapshot store): the store contract, how the repository treats store features, and the shared storage formats |
 | [`todo-server-tests.yaml`](specs/todo-server-tests.yaml) | The end-to-end suite every SDK can run: a todo server driven through its API while a harness changes features with an SDK's feature updater and watches for them with its client. Taken out of the JavaScript SDK's cucumber tests |
 
+## A server-evaluated key is for one user
+
+**One configuration, connection or provider with a server-evaluated key must never, ever be used for more than one
+user.** Every other user needs a new one: when somebody else signs in, close it and create another. The one user may
+change their own context, such as their plan or country, and has to wait for the new results. A server handling many
+users uses a client-evaluated key.
+
+No specification, documentation, test or example may show or assume otherwise. It is
+`providers.context_change.single_context.one_user` in `featurehub-protocol.yaml`.
+
 ## Request URLs (for SDK implementers)
 
 Every SDK must send exactly the same URL for the same request, as a CDN in front of FeatureHub keys on it. The rule is

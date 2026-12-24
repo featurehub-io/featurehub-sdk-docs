@@ -1,3 +1,18 @@
+# =============================================================================
+# ABSOLUTE RULE: A SERVER-EVALUATED KEY IS FOR ONE USER.
+#
+# One configuration / connection / provider with a server-evaluated key MUST
+# NEVER be used for more than one user. Every other user MUST have a new one:
+# when somebody else signs in, close it and create another. The one user may
+# change their own context (their plan or country, say), and MUST wait for the
+# new results. A server handling many users uses a client-evaluated key.
+#
+# Nothing in these specifications, in an SDK's documentation, or in its tests
+# and examples may show or assume two users sharing one. Every "change of
+# context" is one user's own attributes changing.
+# (featurehub-protocol.yaml providers.context_change.single_context.one_user)
+# =============================================================================
+#
 # FeatureHub feature stores: a machine-readable specification.
 #
 # A store keeps a copy of a repository's features outside it (browser

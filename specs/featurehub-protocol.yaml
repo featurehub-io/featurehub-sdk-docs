@@ -1,3 +1,18 @@
+# =============================================================================
+# ABSOLUTE RULE: A SERVER-EVALUATED KEY IS FOR ONE USER.
+#
+# One configuration / connection / provider with a server-evaluated key MUST
+# NEVER be used for more than one user. Every other user MUST have a new one:
+# when somebody else signs in, close it and create another. The one user may
+# change their own context (their plan or country, say), and MUST wait for the
+# new results. A server handling many users uses a client-evaluated key.
+#
+# Nothing in these specifications, in an SDK's documentation, or in its tests
+# and examples may show or assume two users sharing one. Every "change of
+# context" is one user's own attributes changing.
+# (featurehub-protocol.yaml providers.context_change.single_context.one_user)
+# =============================================================================
+#
 # The FeatureHub protocol, as the SDKs use it: a machine-readable
 # specification.
 #
@@ -32,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.15.0
+  version: 1.16.0
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -49,11 +64,17 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.16.0
+      changes:
+        - "repository.update_rule_new_context.until_then: new. While the full set for a new context is awaited, a single feature or a delete does not change what is held. It mixed the user's new values with those from before the change, which are still served. Its event id is not kept for Last-Event-ID either"
+        - "wording: a server-evaluated key is for one user (providers.context_change.single_context.one_user), so a change of context is always that user's own. update_rule_new_context, out_of_date_store.context_change and the conformance checks that change the context no longer speak of another user"
+        - "providers.context_change.single_context.one_user_enforced: new. A provider or connection that sends the context refuses a context with another user key, signing in and out included. It was only a rule for applications"
+        - "conformance: new-context-single-update, another-user-refused"
     - version: 1.15.0
       changes:
         - "repository.renamed_feature.versions, swapped_keys, new_key_in_use: say what was left open. In the source's full set a rename is applied whatever the versions, while a lower version under the same key is still rejected; keys can be swapped within one set; a store's rejected rename changes neither key. No change for an SDK that applies a full set as 1.13.0 says"
-        - "repository.update_rule_new_context: new. The first full set after a change of context replaces everything held, whatever the versions. A feature that came at a lower version for the new user was rejected, which left the previous user's value"
-        - "repository.out_of_date_store.context_change: new. A change of context starts the rule again: a feature held for the previous user was kept in place of the store's copy for the new one"
+        - "repository.update_rule_new_context: new. The first full set after a change of context replaces everything held, whatever the versions. A feature that came at a lower version for the new context was rejected, which left its value from before the change"
+        - "repository.out_of_date_store.context_change: new. A change of context starts the rule again: a feature held for the previous context was kept in place of the store's copy for the new one"
         - "providers.context_change.requests.superseded and transport.context_of_features.changed_back: each change of context counts on its own, so after a change from a to b and back to a, what was asked for the first a is still for an earlier context. Comparing headers does not show this"
         - "providers.context_change.invalid_context.applies_to: only providers that send the context, as its conformance check says"
         - "conformance: superseded-rejection also has the old answer handled during the change, client-default-headers has the exception extra_headers.client_defaults allows, and context-and-sha-match says how to know that the test works"
@@ -752,12 +773,27 @@ repository:
     (Same-version replacement is needed because a server-evaluated feature
     changes value/v without a version change when the context changes, and
     a stored/local feature may differ in id or type.)
-  update_rule_new_context: >-
-    With a source that is sent the context, the first full set after a change
-    of context (a store's included) replaces everything held, whatever the
-    versions. The features held are the previous user's, and a set for the
-    new one can have an older version (from a cache, or a store): rejecting
-    it would leave one user's value for another.
+  update_rule_new_context:
+    rule: >-
+      With a source that is sent the context, the first full set after a
+      change of context (a store's included) replaces everything held,
+      whatever the versions. The features held are the previous context's
+      (the same user's, from before the change), and a set for the new one
+      can have an older version (from a cache, or a store): rejecting it
+      would leave the user with values that no longer apply.
+    until_then: >-
+      Once any full set has been received, even an empty one, a single
+      feature or a delete that arrives after the change and before that full
+      set MUST NOT change what is held, nor be held back by
+      catch-and-release, whatever its source, and a provider reports no
+      CONFIGURATION_CHANGED for it. The features held are still served as the
+      previous context's (providers.context_change.single_context:
+      synchronous_resolution, stopped_for_good), and the full set replaces
+      everything anyway. Raw feature update listeners are still told, as a
+      store that keeps each context's features apart may use it.
+      Such an update has not been applied, so when streaming, no event id is
+      kept for Last-Event-ID between the change and that full set: Edge
+      would take it that the client has everything up to it.
   update_rule_other_feature: >-
     A feature's id never changes, so an incoming feature with a held one's
     key and a different id is another feature: the held one was deleted, and
@@ -843,9 +879,9 @@ repository:
       With a source that is sent the context, FeatureHub's full set has to be
       for the current context: a change of context starts this rule again, as
       if FeatureHub had sent nothing, until its full set for the new one.
-      Until then the features held are the previous user's, and keeping one
-      in place of the store's copy for the new user would give one user's
-      value to another.
+      Until then the features held are the previous context's, and keeping
+      one in place of the store's copy for the new context would leave the
+      user with a value from before the change.
     otherwise: >-
       A store's newer version is applied, rename included. Before FeatureHub
       has sent a full set, update_rule and renamed_feature apply as they are.
@@ -1282,9 +1318,43 @@ providers:
         one user being changed for another: when another user signs in, the
         application closes the provider and creates a new one. The one
         user's own attributes may change; the rest of this section is what
-        happens then, and keeps an application that breaks this rule from
-        being given one user's values as another's. An application MUST NOT
-        change the context itself on a connection that a provider is using.
+        happens then. An application MUST NOT change the context itself on a
+        connection that a provider is using.
+      one_user_enforced:
+        applies_to: "every provider, connection or configuration that sends its context (a server-evaluated key, or sendContext to your own server). Not client-evaluated keys, nor features evaluated locally, which take any number of users"
+        rule: >-
+          The SDK MUST refuse a context whose user key (targetingKey) is
+          another than its user's. Any other attribute may change. User keys
+          are compared exactly, case included. No user key, or an empty one,
+          is an anonymous user, so from none to one (signing in) and from one
+          to none (signing out) are changes of user, and refused.
+        who_the_user_is: >-
+          The first context given says who the user is, and so does a
+          resolution, even one that then fails (PROVIDER_NOT_READY, say). A
+          connection made before there is any context does not. An SDK's
+          documentation MUST say that a client-side provider's context is
+          set before the provider (or given to its initialisation), and that
+          every server-side resolution gives the user key: without it the
+          user is anonymous, and the real one is then refused.
+        server_side_initialisation: >-
+          A server-side provider often has only a global context when it is
+          initialised, so an initial context with no user key is nobody's
+          yet: the first resolution says who the user is. One with a user
+          key counts as usual.
+        refused: >-
+          No request is made, and the connection keeps its features, context
+          and readiness. It goes on serving its own user.
+        client_side_provider: >-
+          As for a context FeatureHub cannot represent (invalid_context):
+          ERROR with INVALID_CONTEXT, and every resolution is INVALID_CONTEXT
+          until the user's own context is given again. A second context given
+          while the provider is still initialising is included, and
+          initialisation then MUST NOT end in READY.
+        server_side_provider: "that resolution is INVALID_CONTEXT, and nothing else is affected"
+        used_directly: "the call that makes the change throws, or returns, an error (JavaScript's build()), and the context goes back to what it was"
+        message: "tells the developer to close this one and create a new one for another user. It MUST NOT contain either user key"
+        afterwards: "a provider that has been closed, and is initialised again with a new connection, may be for another user"
+        components: "a user interface component that takes the user key and creates the connection itself (React's and Solid's) creates a new one when it changes, closing the old, and shows none of the old one's values"
       rule: >-
         In every SDK, a provider that sends the context (a server-evaluated
         key, or sendContext) has exactly one active context: the
@@ -2319,7 +2389,7 @@ conformance:
   - id: direct-context-change-limit
     check: "server-evaluated key, the SDK used without a provider, active polling and a server that answers 503: the call that changes the context finishes by its limit, and at once when the SDK is closed; when the server recovers, the next poll's features are used"
   - id: direct-context-change-overtaken
-    check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming: the context is changed to ling and, before its features arrive, to orm. Neither call finishes when ling's answer comes, both do once orm's features are held, and a read has orm's value. The same when ling's request had failed and was waiting to be retried"
+    check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming: one user's plan is changed to free and, before its features arrive, to paid. Neither call finishes when the answer for free comes, both do once the features for paid are held, and a read has the value for paid. The same when the request for free had failed and was waiting to be retried"
   - id: request-urls
     check: "against a real HTTP server, not a mocked client, comparing the request target as received: with the host <host>/edge/?tenant=a%20b&z=1&a=2&sdk_version=1, and the same without the / before the ?, polling with two keys (where several are supported) sends /edge/features?tenant=a%20b&z=1&a=2&apiKey=<first>&apiKey=<second>&contextSha=0&sdk_version=2 with the keys' / as %2F and * as it is; streaming sends /edge/features/<key>?tenant=a%20b&z=1&a=2&contextSha=0&sdk_version=2; the updater sends /edge/features/<key>/<feature key as one encoded segment>?tenant=a%20b&z=1&a=2. The features of every environment in a polling response are held"
   - id: request-urls.fixture
@@ -2335,11 +2405,11 @@ conformance:
   - id: late-delete
     check: "holding key ling-orm with id 2, a delete with key ling-orm and id 1 leaves it; one with id 2 removes it, and so does one with only the key. The same when the SDK itself held id 1 first, and it was deleted, left out of a full set or replaced, before id 2 came with the same key"
   - id: context-and-sha-match
-    check: "server-evaluated key, polling and (where supported) streaming, against a real server that records every request: the context is changed to ling and at once to orm, and again with 1 to 30 ms between the changes. In every request received, contextSha is the SHA-256 of that request's own x-featurehub header (or xfeaturehub parameter), those that were soon abandoned included. Repeat it with the SHA made slow, where it is asynchronous. Check that the test works: it has to fail when the header is read separately from the SHA (a change that cancels its request at once can keep the bad one from ever being sent)"
+    check: "server-evaluated key, polling and (where supported) streaming, against a real server that records every request: one user's plan is changed to free and at once to paid, and again with 1 to 30 ms between the changes. In every request received, contextSha is the SHA-256 of that request's own x-featurehub header (or xfeaturehub parameter), those that were soon abandoned included. Repeat it with the SHA made slow, where it is asynchronous. Check that the test works: it has to fail when the header is read separately from the SHA (a change that cancels its request at once can keep the bad one from ever being sent)"
   - id: superseded-rejection
-    check: "server-evaluated key, polling and (where supported) streaming: ling's request is in flight, the context changes to orm, and ling's request is then answered with a 403 (and, in another run, a 236 or edge.stale). connection_failed and environment_stale are not raised, orm's request is made, and orm's features are held. If orm's is rejected too, connection_failed is raised. In another run the old answer is handled during the change: after the repository has been told of orm and before the transport has"
+    check: "server-evaluated key, polling and (where supported) streaming: the request for a user's plan free is in flight, the plan changes to paid, and the request for free is then answered with a 403 (and, in another run, a 236 or edge.stale). connection_failed and environment_stale are not raised, the request for paid is made, and its features are held. If that one is rejected too, connection_failed is raised. In another run the old answer is handled during the change: after the repository has been told of paid and before the transport has"
   - id: transport-late-features
-    check: "a custom transport that is sent the context, using the form that names it: features, a failure and a stale for ling given after the context has changed to orm change nothing, and orm's features are then applied. (SDKs with threads) with many late notifications given while the context changes 1000 times, none is ever resolved as the new context's"
+    check: "a custom transport that is sent the context, using the form that names it: features, a failure and a stale for a user's plan free, given after the plan has changed to paid, change nothing, and the features for paid are then applied. (SDKs with threads) with many late notifications given while the context changes 1000 times, none is ever resolved as the new context's"
   - id: strategies-only-change
     check: "holding a feature with a strategy, a full set, and a single feature, with the same version, value, v, lock, id and type and another strategy: the new strategy is evaluated, and one CONFIGURATION_CHANGED has the key. The same set again, decoded afresh, reports nothing"
   - id: id-only-change
@@ -2349,13 +2419,17 @@ conformance:
   - id: renamed-feature-late-update
     check: "holding id 1 with key new and version 2, a single feature with id 1, key old and version 1 changes nothing: old still has no value"
   - id: renamed-feature-store
-    check: "FeatureHub's full set has id 1, version 1 with key new. A store then sends a full set, and in another run a single feature, with id 1, version 1 and key old: new keeps its value, old has none, and no listener is called. The same with the key unchanged and another type: the type held stays. Then the store sends id 1 at version 2 with key newer: newer has the value and new has none. With the store's features first, FeatureHub's full set with key new renames the store's. Also with the store's full set having id 1, version 1, key old and id 2, key new, at version 1 and at version 5, in either order, where FeatureHub's set had only id 1 with key new: new keeps id 1's value and old has none. Where the source is sent the context: FeatureHub's set for ling has id 1, version 1, key new, the context changes to orm, and a store then sends orm's features with id 1, version 1, key old: ling's value is not given to orm under either key"
+    check: "FeatureHub's full set has id 1, version 1 with key new. A store then sends a full set, and in another run a single feature, with id 1, version 1 and key old: new keeps its value, old has none, and no listener is called. The same with the key unchanged and another type: the type held stays. Then the store sends id 1 at version 2 with key newer: newer has the value and new has none. With the store's features first, FeatureHub's full set with key new renames the store's. Also with the store's full set having id 1, version 1, key old and id 2, key new, at version 1 and at version 5, in either order, where FeatureHub's set had only id 1 with key new: new keeps id 1's value and old has none. Where the source is sent the context: FeatureHub's set for a user's plan free has id 1, version 1, key new, the plan changes to paid, and a store then sends the features for paid with id 1, version 1, key old: the value for free is under neither key"
   - id: new-context-older-version
-    check: "holding a feature at version 5 for ling, the context changes to orm, and orm's full set, from FeatureHub and in another run from a store, has it at version 4: orm's value is used. A second full set with version 3 then changes nothing"
+    check: "holding a feature at version 5 for a user's plan free, the plan changes to paid, and the full set for paid, from FeatureHub and in another run from a store, has it at version 4: the value for paid is used. A second full set with version 3 then changes nothing"
+  - id: new-context-single-update
+    check: "holding the features for a user's plan free, the plan changes to paid, and a single feature with a newer version, and a delete, arrive for paid before its full set, from the source and in another run from a store, with catch-and-release on and off where supported: the features held are unchanged and no listener is called. A failure then stops the source, and going back to free still resolves the values for free. In another run the full set for paid arrives instead, and single updates after it are applied. The same with an empty full set for free: it stays empty. When streaming, a connection lost before the full set for paid, after a single feature, a delete or an ack that had an id, is made again with no Last-Event-ID"
+  - id: another-user-refused
+    check: "server-evaluated key, with the features held for a user: a context with another user key, one with none (a sign-out) and, for an anonymous user, one with a user key (a sign-in) are each refused, with no request made, readiness unchanged, neither user key in the message, and the features still served to the original user (client-side: once that user's context is given again, with nothing fetched). An empty user key is the same as none. The user's plan changing is accepted. Client-side: another user's context given while initialising ends in ERROR, not READY. Server-side: initialised with no user key, the first resolution's user is accepted and another's is not, also when that first resolution was PROVIDER_NOT_READY. A client-evaluated key accepts them all"
   - id: invalid-context
     check: "(client-side providers that send the context) a change to an invalid context while a valid one is pending: ERROR with INVALID_CONTEXT, and nothing when the pending features arrive or its time runs out; resolutions are INVALID_CONTEXT; the valid context given again reports CONTEXT_CHANGED and resolves. Initialising with an invalid context fails with INVALID_CONTEXT and makes no request, and a 403 to the next valid context's first request is PROVIDER_FATAL"
   - id: same-context-repeated
-    check: "(client-side providers that send the context) waitForReady is 2 s and the server is slow: a change to orm, and the same change 1 s later. Both end about 2 s after the first, with one request made. The same change after that waits a full 2 s"
+    check: "(client-side providers that send the context) waitForReady is 2 s and the server is slow: a change of the user's plan to paid, and the same change 1 s later. Both end about 2 s after the first, with one request made. The same change after that waits a full 2 s"
   - id: client-default-headers
     check: "(SDKs that take an HTTP client) x-featurehub, If-None-Match and Last-Event-ID set as the client's default headers are not sent, polling or streaming, and the SDK's own values are sent when it has them. Where the client gives no way to leave a default out (featurehub_edge.extra_headers.client_defaults), only the second part applies"
   - id: same-context-asked-again
