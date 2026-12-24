@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.19.0
+  version: 1.20.0
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -64,6 +64,13 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.20.0
+      changes:
+        - "polling_transport.passive_polling.awaiting_with_zero_interval: a client-side provider's context change ends as soon as its request fails too. It went on serving the earlier plan's values as STALE for all of waitForReady, though nothing more was coming"
+        - "providers.context_change.single_context.one_user_enforced.no_attributes: new. A context with no attributes at all is an anonymous user's, like any other with no user key"
+        - "polling_transport.passive_polling.failure_backoff: the interval is the one in force, FeatureHub's pollInterval included. Dart waited only the configured one"
+        - "featurehub_edge.request_url.in_logs: names a decoder's error for valid JSON of the wrong shape, which Rust's quoted in full, and a key that was cut short, which redacting by the whole key misses"
+        - "conformance: waiting-zero-interval, another-user-refused, passive-asks-again and urls-in-logs cover the above"
     - version: 1.19.0
       changes:
         - "providers.initialisation.only_request_failed: new. With a polling interval of 0, initialisation fails as soon as its request has. It waited for its whole time, or for good with no time limit"
@@ -599,7 +606,16 @@ polling_transport:
       (interval.zero_polls_once). A resolution waiting for its context's
       features MUST NOT go on waiting once their request has failed: it is
       PROVIDER_NOT_READY at once, and so are later ones for that context.
-    failure_backoff: after a failed request, no unforced request until now + interval
+      A client-side provider's context change ends then too, as it does when
+      waitForReady has passed (providers.context_change.single_context.
+      synchronous_resolution): the earlier context's values are no longer
+      served. Setting the same context again is a new try, with a new
+      request; one set while the request is in flight waits for it, and ends
+      with it.
+    failure_backoff: >-
+      After a failed request, no unforced request until now + interval. The
+      interval is the one in force: FeatureHub's pollInterval, longer or
+      shorter, where it has sent one (featurehub_edge.polling.poll_interval).
     zero_interval: "refreshIfStale does nothing after the first request (interval.zero_polls_once)"
   context_changed:
     superseded: "a request for an earlier context, in flight or waiting to be retried, changes nothing once the context has changed: providers.context_change.requests"
@@ -1373,6 +1389,12 @@ providers:
           are compared exactly, case included. No user key, or an empty one,
           is an anonymous user, so from none to one (signing in) and from one
           to none (signing out) are changes of user, and refused.
+        no_attributes: >-
+          A context with no attributes at all is no exception: building one
+          (config.newContext().build(), say) makes the user anonymous, and
+          setting a user key afterwards is signing in, and refused. Set the
+          user key before the first build. Only server_side_initialisation
+          below differs.
         who_the_user_is: >-
           The first context given says who the user is, and so does a
           resolution, even one that then fails (PROVIDER_NOT_READY, say). A
@@ -1723,7 +1745,10 @@ featurehub_edge:
       kind of error it is. Look too at the error for a body that cannot be
       read, as a server's error page can repeat the URL and JSON parsers quote
       what they were given; at a URL parser's error, which often has the whole
-      URL; and at a store's address, whose password is as secret.
+      URL; at a decoder's error for valid JSON of the wrong shape, which can
+      quote the value it found; and at a store's address, whose password is
+      as secret. Such errors often cut the text short, so looking for the
+      whole key to remove it does not work: do not log their text at all.
     steps:
       - "fragment: drop the host's first # and everything after it"
       - "split the rest at the first ? into the base and the host's query (none if there is no ?)"
@@ -2466,15 +2491,15 @@ conformance:
   - id: lock-only-change
     check: "a full set, and a single feature, with the version, value, v, id and type held and another lock: the feature is locked, and its listeners are told once"
   - id: passive-asks-again
-    check: "passive polling and a server that answers 503 to the first request, then features: a flag read before the interval has passed makes no request, the first read after it makes one, and the flag then has its value. The same for a context change whose request failed, for a provider, and for the SDK used directly"
+    check: "passive polling and a server that answers 503 to the first request, then features: a flag read before the interval has passed makes no request, the first read after it makes one, and the flag then has its value. The same for a context change whose request failed, for a provider, and for the SDK used directly. The same again with a pollInterval from FeatureHub longer than the configured interval, which is the one that has to pass"
   - id: waiting-asks-again
     check: "server-evaluated key, passive polling, a wait longer than the interval, and one user whose plan changes from free to paid: the request for paid is answered with a 503, and later ones with features. The one resolution waiting asks again after an interval, not before, and has the paid plan's value. With no time limit too, where one is possible. Shutting down during the wait ends it at once, with PROVIDER_NOT_READY"
   - id: waiting-zero-interval
-    check: "as waiting-asks-again, with an interval of 0, passive and active: the resolution is PROVIDER_NOT_READY as soon as the request has failed, and so is a second one, long before waitForReady"
+    check: "as waiting-asks-again, with an interval of 0, passive and active: the resolution is PROVIDER_NOT_READY as soon as the request has failed, and so is a second one, long before waitForReady. A client-side context change ends then too, with PROVIDER_NOT_READY and not the free plan's value; paid set again while the request is in flight makes no request and ends with it, and set again afterwards makes a new one, whose features are used"
   - id: stale-unreadable-body
     check: "a 236 whose body is not JSON, then a 236 with features: after the first the environment is not stale and polling carries on; after the second the features are held, and polling has stopped"
   - id: urls-in-logs
-    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
+    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, is [\"<URL>\"], or has a feature whose type or version is the URL, polling, streaming and in a snapshot; and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
   - id: cancelled-initialisation
     check: "where initialisation can be cancelled: cancelled before any features, and FeatureHub then answers: the provider becomes READY and flags resolve"
   - id: initialise-after-shutdown
@@ -2522,7 +2547,7 @@ conformance:
   - id: new-context-single-update
     check: "holding the features for a user's plan free, the plan changes to paid, and a single feature with a newer version, and a delete, arrive for paid before its full set, from the source and in another run from a store, with catch-and-release on and off where supported: the features held are unchanged and no listener is called. A failure then stops the source, and going back to free still resolves the values for free. In another run the full set for paid arrives instead, and single updates after it are applied. The same with an empty full set for free: it stays empty. When streaming, a connection lost before the full set for paid, after a single feature, a delete or an ack that had an id, is made again with no Last-Event-ID"
   - id: another-user-refused
-    check: "server-evaluated key, with the features held for a user: a context with another user key, one with none (a sign-out) and, for an anonymous user, one with a user key (a sign-in) are each refused, with no request made, readiness unchanged, neither user key in the message, and the features still served to the original user (client-side: once that user's context is given again, with nothing fetched). An empty user key is the same as none. The user's plan changing is accepted. Client-side: another user's context given while initialising ends in ERROR, not READY. Server-side: initialised with no user key, the first resolution's user is accepted and another's is not, also when that first resolution was PROVIDER_NOT_READY. A client-evaluated key accepts them all"
+    check: "server-evaluated key, with the features held for a user: a context with another user key, one with none (a sign-out) and, for an anonymous user, one with a user key (a sign-in) are each refused, with no request made, readiness unchanged, neither user key in the message, and the features still served to the original user (client-side: once that user's context is given again, with nothing fetched). An empty user key is the same as none, and where an SDK is used directly a context built with no attributes makes the user anonymous too. The user's plan changing is accepted. Client-side: another user's context given while initialising ends in ERROR, not READY. Server-side: initialised with no user key, the first resolution's user is accepted and another's is not, also when that first resolution was PROVIDER_NOT_READY. A client-evaluated key accepts them all"
   - id: context-changed-by-a-listener
     check: "a listener told of the free plan's full set changes the user's plan to paid at once, with a readiness listener and with a feature listener: readiness is Stale, a wait for the paid plan's features does not end until its full set arrives, and that set replaces everything held, though its versions are lower"
   - id: invalid-context

@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.9.0
+  version: 1.10.0
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,9 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.10.0
+      changes:
+        - "local_storage_store.applications_own_stores: new, a decision. An SDK need not tell an application's own store which context an update was for, and this is not to be raised again. context_changed_while_attaching no longer covers such stores"
     - version: 1.9.0
       changes:
         - "yaml.store.after_featurehub: new. A YAML store created or loaded once FeatureHub has sent its features is ignored. It removed every feature that is not in the file"
@@ -312,9 +315,21 @@ local_storage_store:
     later), and the one user's own context may change before it is done, their
     plan from free to paid, say. What was read is then the free plan's: it
     MUST NOT make the provider ready for the paid plan, nor be resolved as the
-    paid plan's. The provider waits for the paid plan's features. This goes
-    for any store that keeps each context's features apart, an application's
-    own included.
+    paid plan's. The provider waits for the paid plan's features.
+  applications_own_stores: >-
+    DECIDED, not a gap: do not report it as a bug, propose a rule for it, or
+    ask about it again. context_changed_while_attaching and
+    on_update.which_context are for the browser store this section describes.
+    An SDK does not have to tell a store that an application writes itself
+    which context an update was for, and there is no conformance check for it.
+    With a server-evaluated key a store belongs to one user, as the
+    configuration does (featurehub-protocol.yaml
+    providers.context_change.single_context.one_user), so it can never have
+    another user's features; with a client-evaluated key the features do not
+    depend on a context at all. Nor may an SDK, example or test create the
+    situation: a store is never shared between users of a server-evaluated
+    key, and another user gets a new configuration with a new store. An SDK
+    that already tells stores about the context may go on doing so.
   on_update:   # events from other sources
     context: "for a key that sends the context, the item is the current context's (the repository's client context when the update arrives); when the context has changed, there is no map for the new item until its full set"
     which_context: >-
