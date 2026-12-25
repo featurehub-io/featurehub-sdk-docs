@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.21.1
+  version: 1.22.0
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -63,7 +63,16 @@ spec:
       corrected_in: "never: it cannot be avoided there. .NET 6 and later are not affected"
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
+    - sdk: Swift
+      corrected_in: "not planned: it is how Swift 1.0.0 behaves, and applications may rely on it"
+      differences:
+        - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.22.0
+      changes:
+        - "encoding.feature_state.required_fields: a version that is not a number makes a feature invalid, as a missing or null one does. It is skipped, and the others are applied. Ruby's whole update failed, and JavaScript applied the feature"
+        - "known_differences: Swift, whose handle for a renamed feature's old key follows the feature. The rule is the same for every other SDK"
+        - "conformance: version-not-a-number"
     - version: 1.21.1
       changes:
         - "featurehub_edge.request_url.in_logs: says what it does not cover, an error thrown by the application's own code and the keys in PROVIDER_CONFIGURATION_CHANGED. No behaviour changes"
@@ -311,8 +320,10 @@ encoding:
       has always sent version and type. This protocol relies on them (the
       update rule compares versions; a value is resolved by its type). A
       decoder MUST still skip a feature without a version or a type, or with
-      either null, as an invalid feature: it is not applied, and in a full
-      set its key counts as not in the set. FeatureHub never sends one
+      either null, or with a version that is not a number (text, "5"
+      included), as an invalid feature: it is not applied, and in a full
+      set its key counts as not in the set. The other features of the update
+      are applied as usual. FeatureHub never sends one
       without an id, so a decoder MAY either skip such a feature or use it
       (repository.update_rule_other_feature says how it compares).
     encoding_rules:
@@ -928,6 +939,7 @@ repository:
       its listeners are called. The handle for the old key has no value, and
       its listeners are called too. Listeners stay with the key they were
       added for. A provider reports both keys in CONFIGURATION_CHANGED.
+      (Swift differs: spec.known_differences.)
     held_back: "updates held by catch-and-release follow the same rule"
   out_of_date_store:
     rule: >-
@@ -2574,6 +2586,8 @@ conformance:
     check: "holding a feature with a strategy, a full set, and a single feature, with the same version, value, v, lock, id and type and another strategy: the new strategy is evaluated, and one CONFIGURATION_CHANGED has the key. The same set again, decoded afresh, reports nothing"
   - id: id-only-change
     check: "holding key ling-orm with id 1, version 1 and a 50% rollout, a full set with id 2 and nothing else different: a listener for a user whose percentage falls on the other side is called, and reads the other value"
+  - id: version-not-a-number
+    check: "a full set of ling at version 2 and orm with the version \"kwong\", and in another run \"5\": ling is applied, and orm is not there. A single feature with such a version changes nothing. The same from a store"
   - id: renamed-feature
     check: "the application asks for old and new first, and listens to both; old is held with id 1 and version 1. Then id 1 comes with key new and version 2, in one run as a full set and in another as a single feature: new has the value, old has none, and both listeners are called once. The same with the new key at version 1, as FeatureHub sends it. A delete of id 1, with either key, then leaves neither with a value"
   - id: renamed-feature-late-update

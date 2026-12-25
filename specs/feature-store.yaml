@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.10.0
+  version: 1.11.0
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,11 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.11.0
+      changes:
+        - "redis_store and memcache_store on_update.FeaturesReceived: a full set also removes a feature this process has had from FeatureHub but could not write, and another process stored. Only those in last_features were removed, so a deleted feature came back at the next refresh"
+        - "redis_store.on_update.full_set_with_older: new. A full set with an older version of a feature than this process holds is written with the newer one, as the repository keeps it (update_rule). An update that could not be written was forgotten instead, and the older version stayed in the store"
+        - "conformance: redis-removes-unwritten, redis-older-set-keeps-newer, memcache-removes-unwritten, memcache-older-set-keeps-newer, and four memcache_store.write_vectors"
     - version: 1.10.0
       changes:
         - "local_storage_store.applications_own_stores: new, a decision. An SDK need not tell an application's own store which context an update was for, and this is not to be raised again. context_changed_while_attaching no longer covers such stores"
@@ -457,7 +462,8 @@ redis_store:
       Remember those that could not be written. A refresh notifies the stored
       features merged with them. Forget one when Redis is found to have, or
       is given, that version or newer, and when FeatureHub deletes it; forget
-      all of them when FeatureHub sends a full set.
+      all of them when FeatureHub sends a full set: a newer one than the
+      set's is written with it (on_update.full_set_with_older).
     removals: >-
       Remember those that could not be removed (by a deletion, or by a full
       set that left them out), with the version this process last saw: the
@@ -475,9 +481,12 @@ redis_store:
   serialisation: all Redis operations for a store run one at a time, in order
   on_update:   # events from FeatureHub: not this store's own, nor another store's (raw_feature_updates.sources)
     FeaturesReceived:
+      - "the set: with older versions replaced, as full_set_with_older"
+      - "received: the features in known_features, as it was before this update, that the set leaves out"
       - known_features = the set
       - "removed: the ids in last_features that the set leaves out (a feature another process added since this one last read is not in last_features, so it is kept). last_features is as it is when the write runs: a refresh made while the set was waiting counts as having read, so a feature added before that refresh is removed. The store cannot tell it from one FeatureHub has deleted, and it comes back when a process next writes it from FeatureHub"
-      - write the incoming features, removing removed
+      - "removed also has each feature in received that is not in last_features (it could not be written, but another process has stored it since), unless the copy an attempt reads is newer than the one received: that one has been made again, and is kept"
+      - write the set, removing removed
     FeatureReceived:
       - "if known_features is not null: known_features = merge(the feature, known_features, none)"
       - write the feature (nothing removed)
@@ -485,6 +494,15 @@ redis_store:
       - "if known_features is not null: take the same feature out of it"
       - "removed: the stored features with that id (or, with no id, that key): a feature made again with the key has a new id and is kept"
       - "if Redis holds features and none are removed, do nothing; otherwise write no features, removing removed. With Redis empty this writes the rest (memcache_store.write_vectors delete-after-eviction)"
+    full_set_with_older: >-
+      A full set can be out of date for a feature (from a cache, say). The
+      repository keeps the newer version it holds
+      (featurehub-protocol.yaml repository.update_rule), so the store does
+      too: where known_features has a feature of the set, with the same id
+      and key, at a newer version, that one takes its place in the set, both
+      in known_features and in what is written. One whose key differs has
+      been renamed, and is taken from the set
+      (repository.renamed_feature.versions).
   write:   # optimistic locking; given incoming features and the ids removed
     steps:
       - "repeat up to retryUpdateCount times:"
@@ -674,7 +692,8 @@ memcache_store:
     ensures this while notifying the repository.
   on_update:   # events from FeatureHub: not this store's own, nor another store's (raw_feature_updates.sources)
     FeaturesReceived:
-      - "removed: the ids in last_features that the set leaves out, worked out once, before the first attempt"
+      - "the set, received, and the features of received that are removed too: as redis_store.on_update"
+      - "removed: the ids in last_features that the set leaves out, worked out once, before the first attempt. Whether the stored copy of one in received is newer is judged from what each attempt reads"
       - known_features = the set
       - write the set, removing removed
     FeatureReceived:
@@ -731,6 +750,10 @@ memcache_store:
       - {name: set-removes, update: FeaturesReceived, incoming: ["ling:1"], last: ["ling:1", "orm:1"], known: ["ling:1", "orm:1"], stored: ["ling:1", "orm:1"], writes: ["ling:1"]}
       - {name: set-keeps-anothers-addition, update: FeaturesReceived, incoming: ["ling:2"], last: ["ling:1"], known: ["ling:1"], stored: ["ling:1", "tofu:1"], writes: ["ling:2", "tofu:1"]}
       - {name: set-keeps-higher-versions, update: FeaturesReceived, incoming: ["ling:1", "orm:2"], last: ["ling:5", "orm:1"], known: ["ling:5", "orm:1"], stored: ["ling:5", "orm:1"], writes: ["ling:5", "orm:2"]}
+      - {name: set-removes-one-not-written, update: FeaturesReceived, incoming: ["ling:1"], last: ["ling:1"], known: ["ling:1", "orm:1"], stored: ["ling:1", "orm:1"], writes: ["ling:1"]}
+      - {name: set-keeps-one-made-again, update: FeaturesReceived, incoming: ["ling:1"], last: ["ling:1"], known: ["ling:1", "orm:1"], stored: ["ling:1", "orm:2"], writes: none}
+      - {name: older-set-after-a-lost-write, update: FeaturesReceived, incoming: ["ling:1"], last: ["ling:1"], known: ["ling:5"], stored: ["ling:1"], writes: ["ling:5"]}
+      - {name: older-set-after-eviction, update: FeaturesReceived, incoming: ["ling:1"], last: ["ling:5"], known: ["ling:5"], stored: null, writes: ["ling:5"]}
       - {name: empty-set, update: FeaturesReceived, incoming: [], last: ["ling:1"], known: ["ling:1"], stored: ["ling:1"], writes: []}
       - {name: feature-after-anothers-write, update: FeatureReceived, incoming: ["tofu:1"], last: ["ling:1"], known: ["ling:1"], stored: ["ling:2"], writes: ["ling:2", "tofu:1"]}
       - {name: older-feature, update: FeatureReceived, incoming: ["ling:1"], last: ["ling:2"], known: ["ling:2"], stored: ["ling:2"], writes: none}
@@ -954,6 +977,8 @@ conformance:
   - {id: redis-refresh-records-stored, check: "a full set from FeatureHub is waiting to be written when a refresh reads Redis, which has a feature another process added and the set leaves out: once the set is written the feature is gone from Redis"}
   - {id: redis-single-update-first, check: "a single update that arrives before the stored features are loaded: the repository has the stored set and that feature once the store has started, without waiting for refreshInterval"}
   - {id: redis-removal-given-up, check: "a deletion, or a full set that leaves a feature out, whose write was given up: after another process writes a set that still has the feature, a refresh does not bring it back and writes nothing, and the next update that is written removes it. It is kept if another process has stored a newer version, or if FeatureHub sends it again. Also with two writes given up: version 3 of the feature, then a full set that leaves it out. Another process's version 3 does not come back. Nor does a newer version that the given-up write itself read"}
+  - {id: redis-removes-unwritten, check: "a new feature from FeatureHub cannot be written, and another process then stores it. A full set that leaves it out removes it from Redis, and a refresh does not bring it back. It is kept if the stored copy is newer than the one received, and so is a feature this process never had"}
+  - {id: redis-older-set-keeps-newer, check: "version 5 of a feature cannot be written, and a full set then has it at version 1: the repository has 5, and so does Redis once the set is written. Also with Redis emptied before the set arrives. If the set has it under another key, the set's is used"}
   - {id: store-does-not-undo-renames, check: "featurehub-protocol.yaml conformance renamed-feature-store"}
   - {id: redis-refresh-keeps-renames, check: "Redis holds id 1 at version 1 with key old, and FeatureHub's full set has it at version 1 with key new. Another process then writes a newer version of another feature: after the refresh that feature is new, new still has its value, and old has none"}
   - {id: redis-emptied-after-merge, check: "this process holds features 1 and 2; another deletes 1 and adds 3; this one, which has not refreshed since, writes a newer 2. Redis is emptied, and this one writes a newer 2 again: Redis has 2 and 3, not 1. A refresh then gives the repository 3 (undelivered)"}
@@ -977,6 +1002,8 @@ conformance:
   - {id: memcache-refresh-records-stored, check: "as redis-refresh-records-stored"}
   - {id: memcache-single-update-first, check: "as redis-single-update-first. As remember sets known_features after a write, it does not show whether the repository has had a full set: track that separately"}
   - {id: memcache-removal-given-up, check: "as redis-removal-given-up"}
+  - {id: memcache-removes-unwritten, check: "as redis-removes-unwritten"}
+  - {id: memcache-older-set-keeps-newer, check: "as redis-older-set-keeps-newer"}
   - {id: memcache-merge, check: "memcache_store.write_vectors"}
   - {id: memcache-lost-race, check: "another process's write, or an eviction, between the read and the add or cas: the store reads again, and both processes' features are in the item"}
   - {id: memcache-contention, check: "several processes at once, each raising the version of a feature of its own: the item ends with every feature at its last version"}
