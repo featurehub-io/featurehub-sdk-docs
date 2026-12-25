@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.11.0
+  version: 1.12.0
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,11 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.12.0
+      changes:
+        - "yaml.store.after_featurehub: the same in read-only mode, once the shared store's features have been loaded. The file's replaced them for a moment, until the shared store's were notified again"
+        - "redis_store.on_update.before_a_full_set: new, for Memcache too. Single features received while known_features is null count as features this process holds when the first full set arrives. JavaScript forgot a newer version, and the store kept the older one of the set"
+        - "conformance: read-only-yaml-after-store, redis-first-set-after-singles, memcache-first-set-after-singles"
     - version: 1.11.0
       changes:
         - "redis_store and memcache_store on_update.FeaturesReceived: a full set also removes a feature this process has had from FeatureHub but could not write, and another process stored. Only those in last_features were removed, so a deleted feature came back at the next refresh"
@@ -494,6 +499,12 @@ redis_store:
       - "if known_features is not null: take the same feature out of it"
       - "removed: the stored features with that id (or, with no id, that key): a feature made again with the key has a new id and is kept"
       - "if Redis holds features and none are removed, do nothing; otherwise write no features, removing removed. With Redis empty this writes the rest (memcache_store.write_vectors delete-after-eviction)"
+    before_a_full_set: >-
+      Until there has been a full set known_features is null, but single
+      features can come first. Keep those, the newest version of each, and
+      without any that is deleted again. When the first full set arrives they
+      stand in for known_features in received and in full_set_with_older.
+      Until then they are never written as the whole set (write.steps).
     full_set_with_older: >-
       A full set can be out of date for a feature (from a cache, say). The
       repository keeps the newer version it holds
@@ -692,7 +703,7 @@ memcache_store:
     ensures this while notifying the repository.
   on_update:   # events from FeatureHub: not this store's own, nor another store's (raw_feature_updates.sources)
     FeaturesReceived:
-      - "the set, received, and the features of received that are removed too: as redis_store.on_update"
+      - "the set, received, and the features of received that are removed too: as redis_store.on_update, before_a_full_set included"
       - "removed: the ids in last_features that the set leaves out, worked out once, before the first attempt. Whether the stored copy of one in received is newer is judged from what each attempt reads"
       - known_features = the set
       - write the set, removing removed
@@ -798,7 +809,7 @@ read_only:
     needs:
       - "apiKey: client-evaluated. It names the environment, as for any shared store, and is sent nowhere. In a server-side SDK FEATUREHUB_CLIENT_API_KEY supplies it if the code does not"
       - "a shared store; interceptors and a YAML store MAY be added to it. Several shared stores are not specified"
-      - "the shared store is attached last, whatever order the application gives: another store's full set would remove its features, and it is only loaded again once its SHA changes. Where the application creates stores that attach themselves, so the SDK cannot order them (Ruby), the shared store instead notifies the features it last read again, from memory, as soon as another store notifies a full set"
+      - "the shared store is attached last, whatever order the application gives: another store's full set would remove its features, and it is only loaded again once its SHA changes. Where the application creates stores that attach themselves, so the SDK cannot order them (Ruby), the shared store instead notifies the features it last read again, from memory, as soon as another store notifies a full set. A YAML store's is ignored by then, so there is nothing to put back (yaml.store.after_featurehub)"
     ignored: "the host, FEATUREHUB_EDGE_URL, FEATUREHUB_SERVER_API_KEY (also when FEATUREHUB_CLIENT_API_KEY is set), the connection mode and FEATUREHUB_CONNECT_*: set or not, they neither select nor change anything"
     validation_errors:   # nothing else supplies features, so these fail rather than being logged, as in providers.validation_errors
       - no API key
@@ -881,8 +892,11 @@ yaml:
       feature update listeners included, and it SHOULD log a warning. As a
       full set they would remove every feature that is not in the file, and
       with polling FeatureHub does not send those again until something
-      changes. The result is the same as creating the store first, as
-      FeatureHub's set replaces the file's. A failure alone (a rejected key)
+      changes. The same goes in read-only mode once the shared store's
+      features have been loaded, as they are the only source
+      (read_only.repository.full_sets). The result is the same as creating
+      the store first, as FeatureHub's set, or the shared store's, replaces
+      the file's. A failure alone (a rejected key)
       is not a full set, so the file's features are then used.
     feature_per_entry:
       id: "the first 8 hex digits of SHA-256(UTF-8 key), lowercase"
@@ -979,6 +993,7 @@ conformance:
   - {id: redis-removal-given-up, check: "a deletion, or a full set that leaves a feature out, whose write was given up: after another process writes a set that still has the feature, a refresh does not bring it back and writes nothing, and the next update that is written removes it. It is kept if another process has stored a newer version, or if FeatureHub sends it again. Also with two writes given up: version 3 of the feature, then a full set that leaves it out. Another process's version 3 does not come back. Nor does a newer version that the given-up write itself read"}
   - {id: redis-removes-unwritten, check: "a new feature from FeatureHub cannot be written, and another process then stores it. A full set that leaves it out removes it from Redis, and a refresh does not bring it back. It is kept if the stored copy is newer than the one received, and so is a feature this process never had"}
   - {id: redis-older-set-keeps-newer, check: "version 5 of a feature cannot be written, and a full set then has it at version 1: the repository has 5, and so does Redis once the set is written. Also with Redis emptied before the set arrives. If the set has it under another key, the set's is used"}
+  - {id: redis-first-set-after-singles, check: "with Redis empty and no full set yet, version 5 of a feature arrives alone: nothing is written. The first full set then has it at version 1: the repository has 5, and so does Redis"}
   - {id: store-does-not-undo-renames, check: "featurehub-protocol.yaml conformance renamed-feature-store"}
   - {id: redis-refresh-keeps-renames, check: "Redis holds id 1 at version 1 with key old, and FeatureHub's full set has it at version 1 with key new. Another process then writes a newer version of another feature: after the refresh that feature is new, new still has its value, and old has none"}
   - {id: redis-emptied-after-merge, check: "this process holds features 1 and 2; another deletes 1 and adds 3; this one, which has not refreshed since, writes a newer 2. Redis is emptied, and this one writes a newer 2 again: Redis has 2 and 3, not 1. A refresh then gives the repository 3 (undelivered)"}
@@ -1004,6 +1019,7 @@ conformance:
   - {id: memcache-removal-given-up, check: "as redis-removal-given-up"}
   - {id: memcache-removes-unwritten, check: "as redis-removes-unwritten"}
   - {id: memcache-older-set-keeps-newer, check: "as redis-older-set-keeps-newer"}
+  - {id: memcache-first-set-after-singles, check: "as redis-first-set-after-singles"}
   - {id: memcache-merge, check: "memcache_store.write_vectors"}
   - {id: memcache-lost-race, check: "another process's write, or an eviction, between the read and the add or cas: the store reads again, and both processes' features are in the item"}
   - {id: memcache-contention, check: "several processes at once, each raising the version of a feature of its own: the item ends with every feature at its last version"}
@@ -1019,6 +1035,7 @@ conformance:
   - {id: read-only-keeps, only_for: read_only.applies_to, check: "once ready, the store failing, being emptied or holding something unreadable (null included) leaves the features as they were, and later changes still arrive. Include stopping the real server for longer than its client goes on reconnecting (20 seconds, say) and starting it again: a client library may give up for good, which a fake store that fails does not show"}
   - {id: read-only-refuses, only_for: read_only.applies_to, check: "read_only.configuration.validation_errors; and an apiKey and a store without a host, with read-only not asked for, is still an error"}
   - {id: read-only-store-wins, only_for: read_only.applies_to, check: "another store notifies a full set with a higher version of a feature the shared store has: the shared store's value is resolved. A feature deleted and made again in the store (same key, new id, lower version) has its new value after the next refresh"}
+  - {id: read-only-yaml-after-store, only_for: read_only.applies_to, check: "a YAML store notifies its features after the shared store's have been loaded, with a higher version of one of them: every feature and value stays as it was, and no listener is told, raw feature update listeners included. Notified before the shared store's, they are used until those are loaded"}
   - {id: yaml-ids, check: "yaml.store.id_vectors"}
   - {id: yaml-after-featurehub, check: "a YAML store created after FeatureHub's full set: every feature and value stays as it was, no listener is told, and flags only in the file are FLAG_NOT_FOUND. The same while the one user's change of plan is awaited: readiness stays Stale. After a rejected key with no features, the file's are used"}
   - {id: yaml-pairing, check: "the store and interceptor together: values from the file, edits picked up, FeatureHub's features replacing the store's"}

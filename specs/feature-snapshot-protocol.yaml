@@ -64,9 +64,12 @@
 
 spec:
   name: feature-snapshot-protocol
-  version: 2.5.0
+  version: 2.5.1
   status: implemented-in-dart
   changelog:
+    - version: 2.5.1
+      changes:
+        - "encoding.feature_snapshot.decoding: says that a version that is not a number is a format error, as an absent or null one is, and that this differs from FeatureHub's own answers. No behaviour changes"
     - version: 2.5.0
       changes:
         - "client.request.headers.precedence: an application's own If-None-Match is never sent, also when the client has no ETag. A 304 to the first request left the client with no features. It is the rule for FeatureHub Edge (featurehub-protocol.yaml featurehub_edge.extra_headers)"
@@ -241,12 +244,16 @@ encoding:
         - a bare array of features; the snapshot has no sha
       errors:
         - "`features` missing or not an array"
-        - "any element is not a decodable feature_state (missing id/key/version/type, or bad type)"
+        - "any element is not a decodable feature_state (missing id/key/version/type, a version that is not a number, or bad type)"
         - "anything else (number, null, HTML, ...)"
       version_required: >-
         `version` is required in every feature of a snapshot: a feature whose
-        version is absent or null is a format error. Decoders MUST NOT default
+        version is absent, null or not a number is a format error. Decoders MUST NOT default
         it to 0 (the SHA, the update rule and change events all depend on it).
+        So one such feature refuses the whole snapshot, where in an answer
+        from FeatureHub only that feature is skipped
+        (featurehub-protocol.yaml encoding.feature_state.required_fields): a
+        snapshot server only serves valid features, so its answer is damaged.
 
   snapshot_sha:
     description: >-

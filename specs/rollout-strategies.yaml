@@ -48,7 +48,7 @@
 
 spec:
   name: featurehub-rollout-strategies
-  version: 2.1.4
+  version: 2.1.5
   status: >-
     2.1.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Go, Swift, Java and Dart, not all released yet, and not in Edge. 2.0.0:
@@ -57,6 +57,9 @@ spec:
     Dart (featurehub-flutter-sdk PR #30), not released yet.
     Conformance is the golden fixture
   changelog:
+    - version: 2.1.5
+      changes:
+        - "SEMANTIC_VERSION.range: spells out two of node-semver's rules that Ruby's own reader of ranges missed, build metadata and any-version alternatives. vectors cover them. No behaviour changes"
     - version: 2.1.4
       changes:
         - "matchers.regex_vectors: \\u{2} in a character class, and after an escaped backslash. JavaScript's behaviour, as before"
@@ -393,7 +396,12 @@ matchers:
       and caret (^1.2.3). A pre-release version satisfies a range only if a
       comparator in the same set names a pre-release of the same
       MAJOR.MINOR.PATCH (so ^1.2.0 does not include 1.2.3-beta.1, and
-      >=1.2.3-beta.2 includes 1.2.3-beta.10 but not 2.0.0-rc.1).
+      >=1.2.3-beta.2 includes 1.2.3-beta.10 but not 2.0.0-rc.1). Two of its
+      rules are easy to miss. Build metadata may follow any version in a
+      range, a partial one too, and is ignored: ^1.2+build is ^1.2. And if
+      any alternative of an || is any version (*, x, an empty one, or
+      >=0.0.0), the whole range is *, which no pre-release satisfies, even
+      one that another alternative names.
     prepare:
       supplied: "js_to_string, then a version. An element that is not a version is dropped (algorithm.attributes_match), so an attribute with no version elements does not match, whatever the conditional (NOT_EQUALS and EXCLUDES included)"
       values: >-
@@ -497,6 +505,11 @@ matchers:
     - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: [">=1.2.3-beta.2"], supplied: "1.2.3-beta.10", result: true}
     - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: ["1.2"], supplied: "1.2.3", result: true, shows: "1.2 is 1.2.x as a range"}
     - {type: SEMANTIC_VERSION, conditional: EQUALS, values: ["1.2"], supplied: "1.2.3", result: false, shows: "but 1.2.0 as a version"}
+    - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: ["^1.2+build"], supplied: "1.3.0", result: true, shows: "build metadata is ignored, after a partial version too"}
+    - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: ["^1.2+build"], supplied: "2.0.0", result: false}
+    - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: ["* || >=1.2.3-beta"], supplied: "1.2.3-beta", result: false, shows: "with an alternative that is any version, the range is *, which has no pre-releases"}
+    - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: [">=0.0.0 || >=1.2.3-beta"], supplied: "1.2.3-beta", result: false, shows: ">=0.0.0 is any version too"}
+    - {type: SEMANTIC_VERSION, conditional: INCLUDES, values: [">=1.2.3-beta || ^3.0.0"], supplied: "1.2.3-beta", result: true, shows: "neither alternative is any version"}
     - {type: SEMANTIC_VERSION, conditional: EXCLUDES, values: ["1.x || >=3.0.0"], supplied: "2.0.0", result: true}
     - {type: DATE, conditional: EQUALS, values: ["2020-06-15"], supplied: "2020-06-15T23:30:00+10:00", result: true, shows: "converted to UTC first"}
     - {type: DATE, conditional: EQUALS, values: ["2020-06-15"], supplied: "2020-06-15T10:00:00Z", result: true}

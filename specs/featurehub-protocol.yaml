@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.22.0
+  version: 1.23.0
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -68,6 +68,12 @@ spec:
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.23.0
+      changes:
+        - "featurehub_edge.request_url.in_logs: names what a server says about an error: the text of an HTTP status, a Content-Type and a Redis server's error, which can repeat the password it was sent. JavaScript logged the first and the last"
+        - "polling_transport.forking_servers: new. Polling carries on in a child process, or the documentation says to create the provider after the fork. feature-store.yaml had this for Memcache's timer only"
+        - "encoding.feature_state.required_fields: names the exception, a snapshot. No behaviour changes"
+        - "conformance: errors-in-logs, polling-after-a-fork"
     - version: 1.22.0
       changes:
         - "encoding.feature_state.required_fields: a version that is not a number makes a feature invalid, as a missing or null one does. It is skipped, and the others are applied. Ruby's whole update failed, and JavaScript applied the feature"
@@ -323,7 +329,9 @@ encoding:
       either null, or with a version that is not a number (text, "5"
       included), as an invalid feature: it is not applied, and in a full
       set its key counts as not in the set. The other features of the update
-      are applied as usual. FeatureHub never sends one
+      are applied as usual. A snapshot is the exception: one with such a
+      feature is refused whole (feature-snapshot-protocol.yaml
+      encoding.feature_snapshot.decoding). FeatureHub never sends one
       without an id, so a decoder MAY either skip such a feature or use it
       (repository.update_rule_other_feature says how it compares).
     encoding_rules:
@@ -666,6 +674,15 @@ polling_transport:
     the features held are used. It MUST NOT fail the resolution that asked
     for it, nor be left unhandled, which ends the process on some platforms.
   errors: "logged; the next poll or refresh retries. With an interval of 0 there is none (interval.zero_polls_once), so only the application asking again does (context_changed.same_context)"
+  forking_servers: >-
+    (Ruby Puma, Python Gunicorn or uWSGI with preloading.) A thread or timer
+    that polls does not survive a fork, so a child process would keep the
+    features it started with for good. An SDK for a language whose servers
+    fork MUST carry on polling in the child, or its documentation MUST say
+    that the provider or configuration is created after the fork. A streaming
+    connection is no different: two processes must not share one.
+    feature-store.yaml memcache_store.runtimes.forking_servers says the same
+    of a store.
 
 # ---------------------------------------------------------------------------
 # 3. The repository side (what notify must do)
@@ -1782,8 +1799,13 @@ featurehub_edge:
       read, as a server's error page can repeat the URL and JSON parsers quote
       what they were given; at a URL parser's error, which often has the whole
       URL; at a decoder's error for valid JSON of the wrong shape, which can
-      quote the value it found; and at a store's address, whose password is
-      as secret. Such errors often cut the text short, so looking for the
+      quote the value it found; at a store's address, whose password is
+      as secret; and at whatever a server says about an error. The text that
+      comes with an HTTP status, and a Content-Type, are the server's or a
+      proxy's own words and can repeat the URL: log the status's number. A
+      Redis server's error can repeat the command it was sent, AUTH and its
+      password included (an old server does, given a user name): log no more
+      than its code, such as ERR or WRONGPASS. Such errors often cut the text short, so looking for the
       whole key to remove it does not work: do not log their text at all.
       Of the features received, log no more than their number, or their keys
       and versions, and a key only if it has nothing but ASCII letters,
@@ -2546,6 +2568,10 @@ conformance:
     check: "a 236 whose body is not JSON, then a 236 with features: after the first the environment is not stale and polling carries on; after the second the features are held, and polling has stopped"
   - id: urls-in-logs
     check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, is [\"<URL>\"], or has a feature with the URL as any one of its fields (id, key, version, type, value or lock), or as its key with each other field missing in turn, polling, streaming and in a snapshot; and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
+  - id: errors-in-logs
+    check: "with every log level recorded, FeatureHub answers a poll and an update with a 503 whose status text and Content-Type repeat the request's URL; and, where there is a Redis store, Redis answers with \"ERR unknown command `AUTH`, with args beginning with: `ling`, `always-wonder`\" when connecting and to a read. Neither the logs nor any error or event message has the query, the key or the password. The number 503 and ERR are there"
+  - id: polling-after-a-fork
+    check: "only where servers fork: a provider that polls is created and the process forks. A later change reaches the child, or the documentation says to create the provider after the fork"
   - id: cancelled-initialisation
     check: "where initialisation can be cancelled: cancelled before any features, and FeatureHub then answers: the provider becomes READY and flags resolve"
   - id: initialise-after-shutdown
