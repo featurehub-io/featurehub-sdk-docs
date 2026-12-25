@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.21.0
+  version: 1.21.1
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -64,6 +64,11 @@ spec:
       differences:
         - "the runtime's Uri class rewrites some escapes in the host's query before sending it (%7E as ~, %41 as A, %e0 as %E0), so it is not sent exactly as given (query_parameters.host_query)"
   changelog:
+    - version: 1.21.1
+      changes:
+        - "featurehub_edge.request_url.in_logs: says what it does not cover, an error thrown by the application's own code and the keys in PROVIDER_CONFIGURATION_CHANGED. No behaviour changes"
+        - "providers.initialisation.first_request: a flag read before initialisation makes no request, as openfeature-resolution.yaml's PROVIDER_NOT_READY implies. Rust's asked with no context, when polling passively"
+        - "conformance: read-before-initialisation; urls-in-logs has a URL as a feature's key with another field missing, which .NET logged in its warning about the missing field"
     - version: 1.21.0
       changes:
         - "providers.initialisation.first_request: new. With a server-evaluated key a provider's first request, or stream, already has the context it is initialised with. JavaScript's made one without it first, and waited for the answer, or opened a stream only to close it"
@@ -1581,7 +1586,9 @@ providers:
       away, and as requests are made one at a time
       (polling_transport.serialisation) the user's own features wait for its
       answer. Having no context to be initialised with is an empty context
-      (contextSha=0), which is sent as such. A configuration that cannot
+      (contextSha=0), which is sent as such. A flag read before
+      initialisation is PROVIDER_NOT_READY and makes no request, with passive
+      polling too. A configuration that cannot
       connect still fails initialisation. An application that uses the SDK
       directly, and starts the connection itself before it builds a context,
       has asked for that request.
@@ -1769,7 +1776,13 @@ featurehub_edge:
       Of the features received, log no more than their number, or their keys
       and versions, and a key only if it has nothing but ASCII letters,
       digits, _ . and -, and a version only if it is a number, as a damaged
-      answer can have a URL in any of a feature's fields.
+      answer can have a URL in any of a feature's fields. Two things are not
+      covered. An error thrown by the application's own code (a listener,
+      say) may be logged as it is, though it can quote a feature's value: the
+      application chose its text, and needs it to find the problem. What the
+      SDK adds to it is covered. And the changed flags that
+      PROVIDER_CONFIGURATION_CHANGED lists are data, not a message: every
+      key is there as it is, so that it matches the feature held.
     steps:
       - "fragment: drop the host's first # and everything after it"
       - "split the rest at the first ? into the base and the host's query (none if there is no ?)"
@@ -2520,7 +2533,7 @@ conformance:
   - id: stale-unreadable-body
     check: "a 236 whose body is not JSON, then a 236 with features: after the first the environment is not stale and polling carries on; after the second the features are held, and polling has stopped"
   - id: urls-in-logs
-    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, is [\"<URL>\"], or has a feature with the URL as any one of its fields (id, key, version, type, value or lock), polling, streaming and in a snapshot; and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
+    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, is [\"<URL>\"], or has a feature with the URL as any one of its fields (id, key, version, type, value or lock), or as its key with each other field missing in turn, polling, streaming and in a snapshot; and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
   - id: cancelled-initialisation
     check: "where initialisation can be cancelled: cancelled before any features, and FeatureHub then answers: the provider becomes READY and flags resolve"
   - id: initialise-after-shutdown
@@ -2529,6 +2542,8 @@ conformance:
     check: "an interval of 0, passive and active, with a server- and a client-evaluated key, and a 503: initialisation fails as soon as the request has, long before waitForReady"
   - id: first-request-has-context
     check: "server-evaluated key, active and passive polling, with an interval of 0 and a longer one, and (where supported) streaming, and a server that records every request and is slow to answer: a provider initialised with a user's context makes one request, or opens one stream, and it has that context's x-featurehub (or xfeaturehub) and contextSha"
+  - id: read-before-initialisation
+    check: "server-evaluated key, passive polling with an interval above 0: a flag resolved before the provider is initialised is PROVIDER_NOT_READY and makes no request, and initialisation then makes one, with the user's context"
   - id: direct-context-change
     check: "server-evaluated key, the SDK used without a provider, polling and (where supported) streaming, and a server that is slow to answer: the call that changes the context does not finish before the new features arrive, and a read then has the new value; meanwhile readiness is Stale, and a read gives what the documentation says. When streaming, with a server that never answers it finishes at its limit, and features that arrive later are used"
   - id: direct-context-change-limit
