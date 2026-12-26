@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.13.0
+  version: 1.13.1
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,10 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.13.1
+      changes:
+        - "redis_store.attach.on_error.first_write_given_up: says that it is for a full set only, for Redis and Memcache. With only single features the stored set is still loaded, with the newer of them merged in, as on_error said. No behaviour changes"
+        - "conformance: store-first-write-given-up has a run with only single features"
     - version: 1.13.0
       changes:
         - "redis_store.attach.on_error.first_write_given_up: new, for Memcache too. If the write that the first successful read makes is given up, every refresh tries it again until it succeeds. JavaScript tried it once, and then gave the repository the stored features in place of FeatureHub's"
@@ -432,8 +436,12 @@ redis_store:
       this one had lost both the store and FeatureHub, which comes back when a
       process next writes it from FeatureHub, as in on_update.FeaturesReceived.
     first_write_given_up: >-
-      If that write is given up (or the one for features FeatureHub sent while
-      the store was connecting), it is kept, and tried again by the next
+      This is for a full set of FeatureHub's only. If only single features
+      have arrived, the stored features are loaded as on_error says, with
+      those that are newer merged in, though the write that follows is given
+      up: a refresh need not try it again. If the write of a full set is
+      given up (or the one for features FeatureHub sent while the store was
+      connecting), it is kept, and tried again by the next
       operation, each refresh included, until it succeeds. Until then a refresh
       loads nothing: the repository keeps what FeatureHub sent, and what the
       set leaves out is not given to it. Each try is with known_features as it
@@ -1014,7 +1022,7 @@ conformance:
   - {id: redis-refresh-keeps-renames, check: "Redis holds id 1 at version 1 with key old, and FeatureHub's full set has it at version 1 with key new. Another process then writes a newer version of another feature: after the refresh that feature is new, new still has its value, and old has none"}
   - {id: redis-emptied-after-merge, check: "this process holds features 1 and 2; another deletes 1 and adds 3; this one, which has not refreshed since, writes a newer 2. Redis is emptied, and this one writes a newer 2 again: Redis has 2 and 3, not 1. A refresh then gives the repository 3 (undelivered)"}
   - {id: store-late-first-read, check: "Redis or Memcache cannot be read while the store attaches, and FeatureHub sends a full set. Once it can be read: if it is empty, the next refresh writes the set, with no new update from FeatureHub; if it has a feature the set leaves out, that is removed, and the repository is not given it, whether a refresh, an update, a full set or a deletion comes first"}
-  - {id: store-first-write-given-up, check: "as store-late-first-read, with a stored feature the set leaves out, and the write that follows the first read failing until it is given up, at two refreshes in a row: the stored features are unchanged, and the repository is not given the one left out. Another process then adds a feature, and writing works again: the next refresh, with no new update from FeatureHub, writes the set, without the feature left out and with the added one, which the repository then has. After that the store is emptied, and a refresh writes nothing. The same for a set FeatureHub sends while the store connects"}
+  - {id: store-first-write-given-up, check: "as store-late-first-read, with a stored feature the set leaves out, and the write that follows the first read failing until it is given up, at two refreshes in a row: the stored features are unchanged, and the repository is not given the one left out. Another process then adds a feature, and writing works again: the next refresh, with no new update from FeatureHub, writes the set, without the feature left out and with the added one, which the repository then has. After that the store is emptied, and a refresh writes nothing. The same for a set FeatureHub sends while the store connects. With only a single feature from FeatureHub before the first read, newer than the stored one, and that write given up: the repository has every stored feature, and the newer version of that one"}
   - {id: store-refused-stays-open, check: "where a store object can be given to two providers: the second is refused, and shutting it down leaves the store working for the first"}
   - {id: local-storage-per-context, check: "for a server-evaluated key, features stored for one context are not loaded by a start with another (it stays not ready), and after a context change features are stored for the new context"}
   - {id: store-nothing-valid, check: "with features held, the store's item becomes [{}] with a new SHA (Redis, Memcache, and either in read-only mode): the features stay as they were, and are replaced once the item is repaired, with the same SHA. With browser storage, an item {\"a\":{}} leaves the provider not ready"}
