@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.25.0
+  version: 1.26.0
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -72,6 +72,11 @@ spec:
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.26.0
+      changes:
+        - "providers.context_change.single_context.one_user_enforced.afterwards: with a server-evaluated key, a provider, connection or configuration that is closed and started again is still for the same one user, and another user's context is refused as before. It used to allow another user, who could then read the first one's values. sendContext is as before, and a client-evaluated key takes any number of users"
+        - "initialisation.after_shutdown says so too"
+        - "conformance: another-user-after-restart"
     - version: 1.25.0
       changes:
         - "transport.replaced_connection.carry_on: new. Contexts and providers made before the connection was replaced carry on with the new one, whose first request has the user's current context. In JavaScript, Java and .NET they kept the closed one, so they got no more features"
@@ -1515,7 +1520,19 @@ providers:
         server_side_provider: "that resolution is INVALID_CONTEXT, and nothing else is affected"
         used_directly: "the call that makes the change throws, or returns, an error (JavaScript's build()), and the context goes back to what it was"
         message: "tells the developer to close this one and create a new one for another user. It MUST NOT contain either user key"
-        afterwards: "a provider that has been closed, and is initialised again with a new connection, may be for another user"
+        afterwards:
+          server_evaluated_key: >-
+            Closing does not change whose it is. A provider, connection or
+            configuration that is closed, and started again where the SDK
+            allows that, is still for the same one user: another user's
+            context is refused as above, while it is closed and once it has
+            started again, and so is one with no user key if the user had
+            one. The new connection's first request has the user's context
+            (transport.replaced_connection.carry_on) and the repository may
+            still hold their features, so another user would read them.
+            Another user always needs a new one.
+            server_side_initialisation does not make it nobody's again.
+          send_context: "a provider that sends its context to your own server, and is closed and initialised again with a new connection, may be for another user"
         components: "a user interface component that takes the user key and creates the connection itself (React's and Solid's) creates a new one when it changes, closing the old, and shows none of the old one's values"
       rule: >-
         In every SDK, a provider that sends the context (a server-evaluated
@@ -1649,7 +1666,9 @@ providers:
       stores carry on, and it becomes READY when features arrive.
     after_shutdown: >-
       An SDK MAY let a provider that has been shut down be initialised again.
-      It then starts afresh, with a new connection. One that does not MUST
+      It then starts afresh, with a new connection, but with a server-evaluated
+      key for the same one user
+      (context_change.single_context.one_user_enforced.afterwards). One that does not MUST
       make that initialisation fail with an error saying that a new provider
       is needed. It MUST NOT appear to succeed and leave every flag
       PROVIDER_NOT_READY with nothing to say why. Where the platform's
@@ -2696,6 +2715,8 @@ conformance:
     check: "holding the features for a user's plan free, the plan changes to paid, and a single feature with a newer version, and a delete, arrive for paid before its full set, from the source and in another run from a store, with catch-and-release on and off where supported: the features held are unchanged and no listener is called. A failure then stops the source, and going back to free still resolves the values for free. In another run the full set for paid arrives instead, and single updates after it are applied. The same with an empty full set for free: it stays empty. When streaming, a connection lost before the full set for paid, after a single feature, a delete or an ack that had an id, is made again with no Last-Event-ID"
   - id: another-user-refused
     check: "server-evaluated key, with the features held for a user: a context with another user key, one with none (a sign-out) and, for an anonymous user, one with a user key (a sign-in) are each refused, with no request made, readiness unchanged, neither user key in the message (also for keys that differ only as a composed é and an e followed by U+0301), and the features still served to the original user (client-side: once that user's context is given again, with nothing fetched). An empty user key is the same as none, and where an SDK is used directly a context built with no attributes makes the user anonymous too. The user's plan changing is accepted. Client-side: another user's context given while initialising ends in ERROR, not READY. Server-side: initialised with no user key, the first resolution's user is accepted and another's is not, also when that first resolution was PROVIDER_NOT_READY. A client-evaluated key accepts them all"
+  - id: another-user-after-restart
+    check: "where a provider or configuration can be closed and started again: server-evaluated key, with features held for a user, it is closed. A context with another user key, and one with none, are refused, then and after it is started again, with no request made for them and the features held unchanged. The same user's plan changing is accepted. A new configuration takes the other user. A client-evaluated key accepts them all, before and after"
   - id: context-changed-by-a-listener
     check: "a listener told of the free plan's full set changes the user's plan to paid at once, with a readiness listener and with a feature listener: readiness is Stale, a wait for the paid plan's features does not end until its full set arrives, and that set replaces everything held, though its versions are lower"
   - id: invalid-context
