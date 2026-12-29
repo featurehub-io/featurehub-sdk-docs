@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.28.0
+  version: 1.28.1
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -72,11 +72,23 @@ spec:
       corrected_in: "never: the JDK does it, and turning it off would change the application's own logging. OkHttp is not affected"
       differences:
         - "with the logger sun.net.www.protocol.http.HttpURLConnection at FINEST the JDK logs the full request URL, with any password, query and API key (featurehub_edge.request_url.in_logs). The documentation says to keep that logger at INFO or above, or to use OkHttp"
+    - sdk: Swift, on Apple platforms
+      corrected_in: "never: CFNetwork does it, and only when whoever runs the application asks for it"
+      differences:
+        - "with the environment variable CFNETWORK_DIAGNOSTICS set, CFNetwork writes each request in full to the system log: its URL, with any password and API key, and its x-featurehub header (featurehub_edge.request_url.in_logs). The README warns of it"
     - sdk: Swift
       corrected_in: "not planned: it is how Swift 1.0.0 behaves, and applications may rely on it"
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.28.1
+      changes:
+        - "providers.context_change.single_context.one_user_enforced.known_before_initialisation: an anonymous user's new attributes are used. The context already built is kept only if the one given has none. JavaScript kept it always"
+        - "providers.context_change.single_context.one_user_enforced.already_running: says what running means (its connection may have been closed or replaced, or its updates have stopped for good), and that the user's own key with a changed plan makes no request until a flag is read"
+        - "providers.initialisation.first_request: a flag read before the first initialisation may settle who the user is. When an SDK is used directly, one read before a context is built may start the connection"
+        - "featurehub_edge.request_url.in_logs: where only an error reporter's own means records local variables, the function that raises an error should not have the key, or a URL with it. What a client the application supplied logs, or a trace reaches through it, is the application's responsibility, HTTP clients included"
+        - "known_differences: Swift on Apple platforms, where CFNetwork's own diagnostics log every request in full"
+        - "conformance: replaced-connection-carries-on has a failing first request; user-known-before-initialisation has an anonymous user; already-running waits until the interval has passed; stack-traces covers hidden causes, test helpers that hide the fault, and a host that is not a valid URL, whose error in JavaScript had the API key; first-request-has-context says what does not count"
     - version: 1.28.0
       changes:
         - "providers.context_change.single_context.one_user_enforced.known_before_initialisation: new. A provider given a connection or configuration whose user is already known is for that user from its first initialisation. JavaScript's server provider failed to initialise, and then accepted a second user"
@@ -1564,7 +1576,11 @@ providers:
           context does: INVALID_CONTEXT, no request, and the connection
           stays its own user's. With the user's own key the context given
           is used, and if it differs from the one built, the features held
-          are not taken for its. A client-side provider's initial context is
+          are not taken for its. An anonymous user has no key either, so if
+          that is who the known user is, attributes given with no user key
+          are their new ones, and are used in the same way: the context
+          already built is kept only if the one given has no attributes at
+          all. A client-side provider's initial context is
           the application's, so there no user key is an anonymous user, and
           is refused if the known one is not.
         already_running: >-
@@ -1573,8 +1589,14 @@ providers:
           say), doing so with no user key succeeds: it makes no request,
           keeps its connection, and the user stays the same, or is still
           unknown. With another user's key it is refused as above, and goes
-          on serving its own user. afterwards.no_user_key is for a provider
-          that is not running.
+          on serving its own user. With the user's own key and other
+          attributes (a changed plan) it succeeds too, and makes no request:
+          the next flag read with them does. Neither does passive polling
+          ask because its interval has passed. A provider is running once it
+          has been initialised and has had features, until it is shut down:
+          it still is if its connection alone was closed or replaced, or if
+          updates have stopped for good. afterwards.no_user_key is for a
+          provider that is not running.
         refused: >-
           No request is made, and the connection keeps its features, context
           and readiness. It goes on serving its own user.
@@ -1769,10 +1791,15 @@ providers:
       answer. Having no context to be initialised with is an empty context
       (contextSha=0), which is sent as such. A flag read before
       initialisation is PROVIDER_NOT_READY and makes no request, with passive
-      polling too. A configuration that cannot
+      polling too. It MAY settle who the user is, as any resolution does
+      (one_user_enforced.who_the_user_is), since nothing has been fetched for
+      anyone; if it does, the first request has their context. A
+      configuration that cannot
       connect still fails initialisation. An application that uses the SDK
       directly, and starts the connection itself before it builds a context,
-      has asked for that request.
+      has asked for that request. Reading a flag directly, with passive
+      polling and before any context is built, MAY start the connection in
+      the same way.
     covers_start: >-
       The time starts before the transport's start (and a context change's
       first request) and includes it: a start that awaits its first request
@@ -1983,12 +2010,20 @@ featurehub_edge:
       application itself gave a library (a Redis or Memcache client it
       created and passed to the SDK, say) is the application's
       responsibility: the SDK leaves it alone, and its documentation MUST
-      say what the library can write there.
+      say what the library can write there. The same goes for any client the
+      application supplies, an HTTP client included (.NET's
+      IHttpClientFactory logs full URLs): what it logs, and what a stack
+      trace or a recorded variable can reach through it.
       An error's stack trace, and any variables recorded with it, count as
       the error: where the language records the arguments of each call
       (PHP's traces do) or keeps local variables that error reporters send
       (Python's do), the API key, and a URL that has one, MUST be kept out
-      of them, by marking the parameter as sensitive, say.
+      of them, by marking the parameter as sensitive, say. Where the
+      language records neither, and only an error reporter's own means does
+      (a debugger or tracing hook, in Ruby or JavaScript), the function that
+      raises an SDK error SHOULD NOT have the key, or a URL with it, in its
+      variables: make the request in another function, which gives its
+      failure back for the caller to raise.
     steps:
       - "fragment: drop the host's first # and everything after it"
       - "split the rest at the first ? into the base and the host's query (none if there is no ?)"
@@ -2751,7 +2786,7 @@ conformance:
   - id: initialisation-zero-interval
     check: "an interval of 0, passive and active, with a server- and a client-evaluated key, and a 503: initialisation fails as soon as the request has, long before waitForReady"
   - id: first-request-has-context
-    check: "server-evaluated key, active and passive polling, with an interval of 0 and a longer one, and (where supported) streaming, and a server that records every request and is slow to answer: a provider initialised with a user's context makes one request, or opens one stream, and it has that context's x-featurehub (or xfeaturehub) and contextSha. Flags are also read, held and not held, before the first context is built, and all the while the first context, and then a change of the user's plan, is on its way (with the SHA made slow, where it is asynchronous): each makes one request or stream, with its own context, and no read makes one without it"
+    check: "server-evaluated key, active and passive polling, with an interval of 0 and a longer one, and (where supported) streaming, and a server that records every request and is slow to answer: a provider initialised with a user's context makes one request, or opens one stream, and it has that context's x-featurehub (or xfeaturehub) and contextSha. Flags are also read, held and not held, before the first context is built, and all the while the first context, and then a change of the user's plan, is on its way (with the SHA made slow, where it is asynchronous): each makes one request or stream, with its own context, and no read makes one without it. Used directly with passive polling, a flag read before the first context is built may make a request with none (providers.initialisation.first_request)"
   - id: read-before-initialisation
     check: "server-evaluated key, passive polling with an interval above 0: a flag resolved before the provider is initialised is PROVIDER_NOT_READY and makes no request, and initialisation then makes one, with the user's context"
   - id: direct-context-change
@@ -2781,7 +2816,7 @@ conformance:
   - id: replaced-connection
     check: "where a connection can be closed and another made for the same context: the first one's request is in flight, it is closed, and the configuration makes a new one, in another mode. The first request is then answered with a full set whose versions are higher, before the new one's answer and, in another run, after it; and, in two more, with a 403 and a 236. The new connection's features are the ones held, and connection_failed and environment_stale are not raised. If it is closed and nothing replaces it, using its answer is allowed. (SDKs with threads) In one more run the replacement is made between the old connection checking that it may use its answer and applying it: the replacement waits until the answer has been applied, or the answer is not applied: nothing of the old connection's is applied once the replacement has been made. (An answer applied before it may stay held where its versions are higher, so do not check for that.) Each run is repeated for every way the SDK allows a connection to be replaced"
   - id: replaced-connection-carries-on
-    check: "where a connection can be closed and another made: one user's context, and a provider, are made and have features. The connection is closed and replaced by one that polls passively. The new one's first request has the user's x-featurehub and contextSha (server-evaluated key), and the features it brings are read through the old context and the provider. Then, once the interval has passed, a flag is read through the old context: exactly one more request. In another run the user's plan is changed from free to paid through the old context, and through the provider, in place of the read: exactly one more request, with paid, and its features are read. In another, the plan changes after the connection is closed and before the new one is made: its first request has paid. The read is repeated with a client-evaluated key, and all of it for every way the SDK allows a connection to be replaced"
+    check: "where a connection can be closed and another made: one user's context, and a provider, are made and have features. The connection is closed and replaced by one that polls passively. The new one's first request has the user's x-featurehub and contextSha (server-evaluated key), and the features it brings are read through the old context and the provider. Then, once the interval has passed, a flag is read through the old context: exactly one more request. In another run the user's plan is changed from free to paid through the old context, and through the provider, in place of the read: exactly one more request, with paid, and its features are read. In another, the plan changes after the connection is closed and before the new one is made: its first request has paid, and if that request fails, readiness is Stale and not Ready, as the features held are free's. The read is repeated with a client-evaluated key, and all of it for every way the SDK allows a connection to be replaced"
   - id: start-before-the-user
     check: "where an SDK has a call that starts the connection and gives back a context: with a server-evaluated key, start it, then set a user key and build. It is accepted, and another user key after it is refused. Started, and built with no attributes, a user key after that is refused"
   - id: superseded-rejection
@@ -2809,11 +2844,11 @@ conformance:
   - id: another-user-after-restart
     check: "where a provider or configuration can be closed and started again: server-evaluated key, with features held for a user, it is closed. A context with another user key, and one with none, are refused, then and after it is started again, with no request made for them and the features held unchanged. The same user's plan changing is accepted. A new configuration takes the other user. A client-evaluated key accepts them all, before and after. Server-side, once a resolution has said who the user is, initialising again with no user key fails with that error and makes no request: after a close and, in another run, after an initialisation that failed (its features never came) while the resolution named the user. Then the same user's key is given, and it succeeds. If no resolution was made before the close, initialising again with no user key succeeds, and the next resolution says who the user is"
   - id: user-known-before-initialisation
-    check: "where a provider can be given a configuration or connection: server-evaluated key, whose context the application has built for a user with the plan free. Server-side, initialised with no user key it succeeds, resolutions for that user have the values, one with another user key or none is INVALID_CONTEXT, and the server never gets an empty context. In another run, initialised with another user's key, it fails with INVALID_CONTEXT and no request, another user's resolution is still INVALID_CONTEXT afterwards, and initialising with the user's own key then succeeds. In another run it is initialised with the user's plan paid, whose features never come: it is not ready for paid, and never gives free's values for it. Client-side, another user's key and no user key are both refused, with no request, until the user's own context is given"
+    check: "where a provider can be given a configuration or connection: server-evaluated key, whose context the application has built for a user with the plan free. Server-side, initialised with no user key it succeeds, resolutions for that user have the values, one with another user key or none is INVALID_CONTEXT, and the server never gets an empty context. In another run, initialised with another user's key, it fails with INVALID_CONTEXT and no request, another user's resolution is still INVALID_CONTEXT afterwards, and initialising with the user's own key then succeeds. In another run it is initialised with the user's plan paid, whose features never come: it is not ready for paid, and never gives free's values for it. In another the application built the context for an anonymous user with the plan free: initialised with the plan paid and no user key, paid is requested and its values are read, and initialised with no attributes, free's are. Client-side, another user's key and no user key are both refused, with no request, until the user's own context is given"
   - id: already-running
-    check: "where a server-side provider can be initialised while it is running: server-evaluated key, initialised for a user, then again with no user key: it succeeds, and with another user's key it is INVALID_CONTEXT. The server gets no request for either, the connection is the same one, and only the first user's resolutions have values. If nobody was known yet, the next resolution says who the user is"
+    check: "where a server-side provider can be initialised while it is running: server-evaluated key, initialised for a user, then again with no user key: it succeeds, and with another user's key it is INVALID_CONTEXT. Then with the first user's key and another plan, which succeeds, and only the next flag read with that plan makes a request. The server gets no request for any of the initialisations, the connection is the same one, and only the first user's resolutions have values. With passive polling, wait until the polling interval has passed before initialising again, as a needless poll is not seen otherwise. Repeat the initialisations, without the other plan, after the connection alone is closed, and after updates have stopped for good. If nobody was known yet, the next resolution says who the user is"
   - id: stack-traces
-    check: "where the language records arguments or local variables with an error: as urls-in-logs and errors-in-logs, with that recording turned on, each error the application is given, and each it was caused by, is written out in full with its stack trace, arguments and local variables. The API key is not there, nor a URL's query or password"
+    check: "where the language records arguments or local variables with an error: as urls-in-logs and errors-in-logs, with that recording turned on, each error the application is given, and each it was caused by, is written out in full with its stack trace, arguments and local variables. The API key is not there, nor a URL's query or password. Include a host that is not a valid URL. Causes a language hides when it prints an error count too (Python's __context__ after 'raise ... from None'). Make sure that the check fails without the fix, as a test helper can hide the fault (unittest's assertRaises clears the variables of the frames), and so can a debugger that gives no file name for them"
   - id: early-context-features
     check: "(SDKs with threads) server-evaluated key, polling passively, with the features held for a user's plan free: the plan changes to paid, and a flag is read on another thread after the context has changed and before the repository is marked Stale, so that the read's request is answered with the full set for paid first. The server gets one request with paid, readiness ends Ready, the wait for the change ends, and paid's features are held. An SDK where the two are one step passes by showing that the read cannot come between them"
   - id: context-changed-by-a-listener
