@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.28.2
+  version: 1.28.3
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -81,6 +81,11 @@ spec:
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.28.3
+      changes:
+        - "providers.context_change.single_context.one_user_enforced.already_running: is for OpenFeature providers. An SDK used directly may make one request when it is initialised again, if its polling interval has passed or is 0, and its documentation says so"
+        - "featurehub_edge.request_url.in_logs: of a URL whose path has an @, only the scheme, host and port may be logged, as a password with a slash in it ends up in the path. A password that is only digits, in a URL with no host name, cannot be told from a port: a known limit, and ports are still logged"
+        - "conformance: urls-in-logs has more mistyped hosts, whose passwords .NET, Dart, Java or JavaScript logged"
     - version: 1.28.2
       changes:
         - "providers.context_change.single_context.one_user_enforced.already_running: a running provider with a client-evaluated key keeps its connection too, and makes no request. JavaScript's closed it and connected again"
@@ -1603,7 +1608,12 @@ providers:
           its initialisation had timed out count. A provider with a
           client-evaluated key keeps its connection and makes no request
           either, whatever context it is given. afterwards.no_user_key is
-          for a provider that is not running.
+          for a provider that is not running. This is for OpenFeature
+          providers, which can be initialised again without the application
+          meaning to fetch anything. An SDK used directly MAY make one
+          request, with the user's current context, when the application
+          initialises it again and its polling interval has passed, or is 0
+          (nothing else asks again then). Its documentation MUST say so.
         refused: >-
           No request is made, and the connection keeps its features, context
           and readiness. It goes on serving its own user.
@@ -1978,7 +1988,15 @@ featurehub_edge:
       the updater's have in their path. A query can hold the user's context
       (xfeaturehub in a browser, or a snapshot request's attributes) and a
       token of the application's. The host is enough to find the problem, with
-      the rest of the path where that has no key. This goes for every URL:
+      the rest of the path where that has no key. If the path has an @, log
+      only the scheme, host and port: in http://user:1/rest@edge.example.com
+      the password is 1/rest, and all but its start is taken for the path.
+      Log nothing of a URL that is not valid, or is not http or https, but
+      that it is not. One limit is known and accepted: in
+      http://user:12345/path, with the host name left out, a password that is
+      only digits cannot be told from a port, and is logged as one. Ports are
+      logged all the same, as a wrong one is a common fault. This goes for
+      every URL:
       FeatureHub's, featuresUrl, and one inside another library's error or
       event, which many HTTP clients put there: remove it, or log only what
       kind of error it is. Look too at the error for a body that cannot be
@@ -2781,7 +2799,7 @@ conformance:
   - id: stale-unreadable-body
     check: "a 236 whose body is not JSON, then a 236 with features: after the first the environment is not stale and polling carries on; after the second the features are held, and polling has stopped"
   - id: urls-in-logs
-    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Include a host with no http:// or https:// (edge.example.com, and user:password@edge.example.com), and one with a password and no host name (http://user:password/path, where the password is read as the port). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, is [\"<URL>\"], or has a feature with the URL as any one of its fields (id, key, version, type, value or lock), or as its key with each other field missing in turn, polling, streaming and in a snapshot; and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
+    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Include a host with no http:// or https:// (edge.example.com, and user:password@edge.example.com), and one with a password and no host name (http://user:password/path, where the password is read as the port), and these: user:password/path, user:password, http://user:1/password@edge.example.com, http:/user:password@edge.example.com and http:user:password@edge.example.com (many parsers take the last two for http://). The password has a letter in it, as one that is only digits is a known limit (featurehub_edge.request_url.in_logs). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, is [\"<URL>\"], or has a feature with the URL as any one of its fields (id, key, version, type, value or lock), or as its key with each other field missing in turn, polling, streaming and in a snapshot; and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
   - id: errors-in-logs
     check: "with every log level recorded, FeatureHub answers a poll and an update with a 503 whose status text and Content-Type repeat the request's URL; and, where there is a Redis store, Redis answers with \"ERR unknown command `AUTH`, with args beginning with: `ling`, `always-wonder`\" when connecting and to a read. Neither the logs nor any error or event message has the query, the key or the password. The number 503 and ERR are there. When streaming, both a 503 and a 200 that is not an event stream are answered with such a status text and Content-Type (Rust leaked only with the 200). Where there is a Memcache store, an error whose text has the item's key is not logged with that text. Where there is a YAML store or interceptor, a file that cannot be read is read, for each of: an undefined alias (chago: *always-wonder), the same key twice (flagValues:, and under it always-wonder: 1 and always-wonder: 2), an unclosed quote (chago: \"always-wonder), an unknown tag (chago: !always-wonder 1), nothing but the text always-wonder, that text as flagValues, and an unknown directive (%always-wonder 1, then --- and a valid file). always-wonder is never logged, whether or not the parser accepts the file. Standard output and standard error are recorded too, for all of this, as libraries write there themselves. The line number is only checked where the parser gives it"
   - id: polling-after-a-fork
