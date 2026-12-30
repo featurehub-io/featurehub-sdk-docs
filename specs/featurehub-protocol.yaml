@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.28.3
+  version: 1.28.4
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -76,11 +76,22 @@ spec:
       corrected_in: "never: CFNetwork does it, and only when whoever runs the application asks for it"
       differences:
         - "with the environment variable CFNETWORK_DIAGNOSTICS set, CFNetwork writes each request in full to the system log: its URL, with any password and API key, and its x-featurehub header (featurehub_edge.request_url.in_logs). The README warns of it"
+    - sdk: Go
+      corrected_in: "never: Go's net/http does it, through the standard logger, and turning that off would change the application's own logging"
+      differences:
+        - "a server that sends more after its response has ended has the start of it logged, so one that repeats the request's URL there puts the API key in the log (featurehub_edge.request_url.in_logs). The README warns of it"
     - sdk: Swift
       corrected_in: "not planned: it is how Swift 1.0.0 behaves, and applications may rely on it"
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.28.4
+      changes:
+        - "featurehub_edge.request_url.in_logs: an @ anywhere after the host counts, in the query or fragment too, or written %40, as a password can have a ? or # in it. Logging only the scheme, host and port of every URL is enough. JavaScript logged the start of such a password"
+        - "providers.context_change.single_context.one_user_enforced.already_running: where initialising is the only way to reconnect once the connection alone is closed, a provider's makes one request too (Go). Attributes given with no user key, for a known user who has one, are ignored"
+        - "transport.replaced_connection.nothing_from_the_old_one: includes what was held back until after the replacement"
+        - "known_differences: Go, whose net/http logs what a server sends after its response"
+        - "conformance: urls-in-logs has the URLs above, and those with a password and no host name after another scheme or none, which Python and Go logged; already-running and replaced-connection as above"
     - version: 1.28.3
       changes:
         - "providers.context_change.single_context.one_user_enforced.already_running: is for OpenFeature providers. An SDK used directly may make one request when it is initialised again, if its polling interval has passed or is 0, and its documentation says so"
@@ -1095,7 +1106,9 @@ transport:
     nothing_from_the_old_one: >-
       Nothing the old connection still brings is used once the new one has
       been made: not its features, 236 or edge.stale, and a 4xx to it is not a
-      permanent failure. The context is the same, so
+      permanent failure. That includes what was held back, or was waiting to
+      be handled, when it was replaced: it is dropped. The context is the
+      same, so
       providers.context_change.requests.superseded does not cover it. The old
       features can have the higher versions, or be from before a change. Where
       there are threads, checking that a connection has not been replaced and
@@ -1597,7 +1610,8 @@ providers:
           initialised again (registered for a second OpenFeature domain,
           say), doing so with no user key succeeds: it makes no request,
           keeps its connection, and the user stays the same, or is still
-          unknown. With another user's key it is refused as above, and goes
+          unknown. Attributes given with no user key are ignored if the known
+          user has one: they are the global context's, not that user's. With another user's key it is refused as above, and goes
           on serving its own user. With the user's own key and other
           attributes (a changed plan) it succeeds too, and makes no request:
           the next flag read with them does. Neither does passive polling
@@ -1614,6 +1628,11 @@ providers:
           request, with the user's current context, when the application
           initialises it again and its polling interval has passed, or is 0
           (nothing else asks again then). Its documentation MUST say so.
+          Where initialising is the only way to reconnect once the
+          connection alone has been closed (Go's Init, Java's
+          config.init()), it makes the new connection, a provider's too: one
+          request, with the user's current context. It MAY give an error if
+          that fails, and the provider goes on serving the features it has.
         refused: >-
           No request is made, and the connection keeps its features, context
           and readiness. It goes on serving its own user.
@@ -1988,9 +2007,14 @@ featurehub_edge:
       the updater's have in their path. A query can hold the user's context
       (xfeaturehub in a browser, or a snapshot request's attributes) and a
       token of the application's. The host is enough to find the problem, with
-      the rest of the path where that has no key. If the path has an @, log
-      only the scheme, host and port: in http://user:1/rest@edge.example.com
-      the password is 1/rest, and all but its start is taken for the path.
+      the rest of the path where that has no key. If there is an @
+      (or %40) anywhere after the host, log only the scheme, host and port:
+      in http://user:1/rest@edge.example.com the password is 1/rest, and all
+      but its start is taken for the path. The query and the fragment count,
+      though they are never logged themselves: in
+      http://user:1/re?st@edge.example.com the path has the password's /re
+      and no @. Look before either is removed. Logging only the scheme, host
+      and port of every URL is the simplest way to do all of this.
       Log nothing of a URL that is not valid, or is not http or https, but
       that it is not. One limit is known and accepted: in
       http://user:12345/path, with the host name left out, a password that is
@@ -2799,7 +2823,7 @@ conformance:
   - id: stale-unreadable-body
     check: "a 236 whose body is not JSON, then a 236 with features: after the first the environment is not stale and polling carries on; after the second the features are held, and polling has stopped"
   - id: urls-in-logs
-    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Include a host with no http:// or https:// (edge.example.com, and user:password@edge.example.com), and one with a password and no host name (http://user:password/path, where the password is read as the port), and these: user:password/path, user:password, http://user:1/password@edge.example.com, http:/user:password@edge.example.com and http:user:password@edge.example.com (many parsers take the last two for http://). The password has a letter in it, as one that is only digits is a known limit (featurehub_edge.request_url.in_logs). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, is [\"<URL>\"], or has a feature with the URL as any one of its fields (id, key, version, type, value or lock), or as its key with each other field missing in turn, polling, streaming and in a snapshot; and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
+    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Include a host with no http:// or https:// (edge.example.com, and user:password@edge.example.com), and one with a password and no host name (http://user:password/path, where the password is read as the port), and these: user:password/path, user:password, http://user:1/password@edge.example.com, http:/user:password@edge.example.com and http:user:password@edge.example.com (many parsers take the last two for http://). Also user://password/path and //password/path, where the password is read as the host name, and http://user:1/pass?word@edge.example.com, the same with # for the ?, and http://user:1/password%40edge.example.com, where no part of the password is logged but the 1. The password has a letter in it, as one that is only digits is a known limit (featurehub_edge.request_url.in_logs). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, is [\"<URL>\"], or has a feature with the URL as any one of its fields (id, key, version, type, value or lock), or as its key with each other field missing in turn, polling, streaming and in a snapshot; and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
   - id: errors-in-logs
     check: "with every log level recorded, FeatureHub answers a poll and an update with a 503 whose status text and Content-Type repeat the request's URL; and, where there is a Redis store, Redis answers with \"ERR unknown command `AUTH`, with args beginning with: `ling`, `always-wonder`\" when connecting and to a read. Neither the logs nor any error or event message has the query, the key or the password. The number 503 and ERR are there. When streaming, both a 503 and a 200 that is not an event stream are answered with such a status text and Content-Type (Rust leaked only with the 200). Where there is a Memcache store, an error whose text has the item's key is not logged with that text. Where there is a YAML store or interceptor, a file that cannot be read is read, for each of: an undefined alias (chago: *always-wonder), the same key twice (flagValues:, and under it always-wonder: 1 and always-wonder: 2), an unclosed quote (chago: \"always-wonder), an unknown tag (chago: !always-wonder 1), nothing but the text always-wonder, that text as flagValues, and an unknown directive (%always-wonder 1, then --- and a valid file). always-wonder is never logged, whether or not the parser accepts the file. Standard output and standard error are recorded too, for all of this, as libraries write there themselves. The line number is only checked where the parser gives it"
   - id: polling-after-a-fork
@@ -2839,7 +2863,7 @@ conformance:
   - id: context-and-sha-match
     check: "server-evaluated key, polling and (where supported) streaming, against a real server that records every request: one user's plan is changed to free and at once to paid, and again with 1 to 30 ms between the changes. In every request received, contextSha is the SHA-256 of that request's own x-featurehub header (or xfeaturehub parameter), those that were soon abandoned included. Repeat it with the SHA made slow, where it is asynchronous. Check that the test works: it has to fail when the header is read separately from the SHA (a change that cancels its request at once can keep the bad one from ever being sent). Where the two cannot be read separately, as they are taken together under one lock (Java when streaming), that last step may be left out, if the test says why"
   - id: replaced-connection
-    check: "where a connection can be closed and another made for the same context: the first one's request is in flight, it is closed, and the configuration makes a new one, in another mode. The first request is then answered with a full set whose versions are higher, before the new one's answer and, in another run, after it; and, in two more, with a 403 and a 236. The new connection's features are the ones held, and connection_failed and environment_stale are not raised. If it is closed and nothing replaces it, using its answer is allowed. (SDKs with threads) In one more run the replacement is made between the old connection checking that it may use its answer and applying it: the replacement waits until the answer has been applied, or the answer is not applied: nothing of the old connection's is applied once the replacement has been made. (An answer applied before it may stay held where its versions are higher, so do not check for that.) Each run is repeated for every way the SDK allows a connection to be replaced"
+    check: "where a connection can be closed and another made for the same context: the first one's request is in flight, it is closed, and the configuration makes a new one, in another mode. The first request is then answered with a full set whose versions are higher, before the new one's answer and, in another run, after it; and, in two more, with a 403 and a 236. The new connection's features are the ones held, and connection_failed and environment_stale are not raised. Where an SDK holds back what a connection brings, or queues it, the same with a 236 that is held back or queued when the connection is replaced. If it is closed and nothing replaces it, using its answer is allowed. (SDKs with threads) In one more run the replacement is made between the old connection checking that it may use its answer and applying it: the replacement waits until the answer has been applied, or the answer is not applied: nothing of the old connection's is applied once the replacement has been made. (An answer applied before it may stay held where its versions are higher, so do not check for that.) Each run is repeated for every way the SDK allows a connection to be replaced"
   - id: replaced-connection-carries-on
     check: "where a connection can be closed and another made: one user's context, and a provider, are made and have features. The connection is closed and replaced by one that polls passively. The new one's first request has the user's x-featurehub and contextSha (server-evaluated key), and the features it brings are read through the old context and the provider. Then, once the interval has passed, a flag is read through the old context: exactly one more request. In another run the user's plan is changed from free to paid through the old context, and through the provider, in place of the read: exactly one more request, with paid, and its features are read. In another, the plan changes after the connection is closed and before the new one is made: its first request has paid, and if that request fails, readiness is Stale and not Ready, as the features held are free's. The read is repeated with a client-evaluated key, and all of it for every way the SDK allows a connection to be replaced"
   - id: start-before-the-user
@@ -2871,7 +2895,7 @@ conformance:
   - id: user-known-before-initialisation
     check: "where a provider can be given a configuration or connection: server-evaluated key, whose context the application has built for a user with the plan free. Server-side, initialised with no user key it succeeds, resolutions for that user have the values, one with another user key or none is INVALID_CONTEXT, and the server never gets an empty context. In another run, initialised with another user's key, it fails with INVALID_CONTEXT and no request, another user's resolution is still INVALID_CONTEXT afterwards, and initialising with the user's own key then succeeds. In another run it is initialised with the user's plan paid, whose features never come: it is not ready for paid, and never gives free's values for it. In another the application built the context for an anonymous user with the plan free: initialised with the plan paid and no user key, paid is requested and its values are read, and initialised with no attributes, free's are. Client-side, another user's key and no user key are both refused, with no request, until the user's own context is given"
   - id: already-running
-    check: "where a server-side provider can be initialised while it is running: server-evaluated key, initialised for a user, then again with no user key: it succeeds, and with another user's key it is INVALID_CONTEXT. Then with the first user's key and another plan, which succeeds, and only the next flag read with that plan makes a request: exactly one, with passive polling and the interval passed too. The server gets no request for any of the initialisations, the connection is the same one, and only the first user's resolutions have values. With passive polling, wait until the polling interval has passed before initialising again, as a needless poll is not seen otherwise. Repeat the initialisations, without the other plan, after the connection alone is closed, and after updates have stopped for good. The exception is an SDK used directly whose documented way to make the new connection is initialising (transport.replaced_connection.what_reconnects; Java's config.init()): after the connection alone is closed it makes one request, with the user's current context. Repeat them too for a provider whose features arrived only after its first initialisation had timed out, and with a client-evaluated key, where no context given makes a request. If nobody was known yet, the next resolution says who the user is"
+    check: "where a server-side provider can be initialised while it is running: server-evaluated key, initialised for a user, then again with no user key: it succeeds, with other attributes and no user key too, which change nothing, and with another user's key it is INVALID_CONTEXT. Then with the first user's key and another plan, which succeeds, and only the next flag read with that plan makes a request: exactly one, with passive polling and the interval passed too. The server gets no request for any of the initialisations, the connection is the same one, and only the first user's resolutions have values. With passive polling, wait until the polling interval has passed before initialising again, as a needless poll is not seen otherwise. Repeat the initialisations, without the other plan, after the connection alone is closed, and after updates have stopped for good. The exception is an SDK whose documented way to make the new connection is initialising (transport.replaced_connection.what_reconnects; Java's config.init(), and Go's Init, a provider's): after the connection alone is closed it makes one request, with the user's current context. Repeat them too for a provider whose features arrived only after its first initialisation had timed out, and with a client-evaluated key, where no context given makes a request. If nobody was known yet, the next resolution says who the user is"
   - id: stack-traces
     check: "where the language records arguments or local variables with an error: as urls-in-logs and errors-in-logs, with that recording turned on, each error the application is given, and each it was caused by, is written out in full with its stack trace, arguments and local variables. The API key is not there, nor a URL's query or password. Include a host that is not a valid URL, one with no http:// or https://, and one with a password and no host name, as in urls-in-logs. Causes a language hides when it prints an error count too (Python's __context__ after 'raise ... from None'). Make sure that the check fails without the fix, as a test helper can hide the fault (unittest's assertRaises clears the variables of the frames), and so can a debugger that gives no file name for them"
   - id: early-context-features
