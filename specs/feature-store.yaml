@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.13.1
+  version: 1.13.2
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,9 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.13.2
+      changes:
+        - "redis_store.on_update.full_set_removes_newer: new. Says why a full set removes a feature it leaves out even if the stored copy is newer, for Redis and Memcache. No behaviour changes"
     - version: 1.13.1
       changes:
         - "redis_store.attach.on_error.first_write_given_up: says that it is for a full set only, for Redis and Memcache. With only single features the stored set is still loaded, with the newer of them merged in, as on_error said. No behaviour changes"
@@ -529,6 +532,13 @@ redis_store:
       without any that is deleted again. When the first full set arrives they
       stand in for known_features in received and in full_set_with_older.
       Until then they are never written as the whole set (write.steps).
+    full_set_removes_newer: >-
+      A feature in last_features that a full set leaves out is removed even
+      if the stored copy is a newer version than this process has seen. It
+      has usually been deleted, and keeping it could bring a deleted feature
+      back for good. If the set was out of date instead, the feature returns
+      when a process next writes it from FeatureHub. (One that is only in
+      received is different: its newer copy is kept, as removed says.)
     full_set_with_older: >-
       A full set can be out of date for a feature (from a cache, say). The
       repository keeps the newer version it holds
