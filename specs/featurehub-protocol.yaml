@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.28.6
+  version: 1.28.7
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -85,6 +85,11 @@ spec:
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.28.7
+      changes:
+        - "repository.readiness.two_values_in_one_step: new, a clarification. When one step takes readiness through two values (NotReady -> Ready -> Stale), listeners may be told both in order, or only the last. SDKs do either. An SDK's documentation says that Stale means there are features to use"
+        - "transport.replaced_connection.starts_afresh and providers.events: a clarification. A provider that is still STALE when the replacement stops too does not report STALE again"
+        - "conformance: readiness-transitions is about readiness itself, not what each listener is told; replaced-connection-starts-afresh counts the provider's STALE events"
     - version: 1.28.6
       changes:
         - "transport.replaced_connection.starts_afresh: new. A connection that replaces one that had stopped for good clears connection_failed and environment_stale, and its features make readiness Ready again. Most SDKs stayed Stale for good, though the new connection worked. repository.readiness, connection_failed, environment_stale, permanent_failure and providers.events say that for good means for that connection"
@@ -799,8 +804,9 @@ repository:
     rules:
       - >-
         Ready never goes straight to NotReady. Clearing the features while
-        Ready goes Ready -> Stale -> NotReady (both are broadcast, in that
-        order), and a context change goes Ready -> Stale, not NotReady.
+        Ready goes Ready -> Stale -> NotReady (what listeners are told of the
+        two: two_values_in_one_step), and a context change goes
+        Ready -> Stale, not NotReady.
       - >-
         Failed is final, and is only reached from NotReady: once a full set
         has been received, nothing makes readiness Failed (a permanent
@@ -818,6 +824,18 @@ repository:
         mean the source has stopped (a context change is also Stale). A
         permanent stop is told apart by connection_failed and
         environment_stale, which providers use for STALE.
+    two_values_in_one_step: >-
+      One step can take readiness through two values: NotReady -> Ready ->
+      Stale when the first response has features and also stops the connection,
+      and Ready -> Stale -> NotReady when the features are cleared. An SDK MAY
+      tell its readiness listeners both, in that order, or only the last. It
+      never tells them the first after the second, nor a value that a later
+      change has made untrue (connection_events.still_true). So a listener
+      may be told Stale without ever being told Ready: an SDK's documentation
+      MUST say that Stale means there are features to use, and that code
+      waiting for the first features goes on for Stale as well as for Ready.
+      Providers are not affected: they still report READY and then STALE
+      (providers.initialisation).
   notifications:
     features:
       payload: list of feature_state (objects or JSON)
@@ -1173,7 +1191,9 @@ transport:
       recorded while nothing could be fetched
       (providers.context_change.single_context.stopped_for_good) is the one
       that the first request has. If the new connection stops as well, the
-      flags are set and the listeners told, as for the first. This goes for
+      flags are set and the listeners told, as for the first. A provider that
+      is still STALE then, as no features came in between, does not report
+      STALE again. This goes for
       every way the SDK allows a connection to be replaced. A connection that
       is only closed clears nothing, and neither does one that could not be
       made (invalid settings, say).
@@ -1818,8 +1838,9 @@ providers:
         STALE, after READY (even if the stop came with the first response),
         once; never followed by READY or ERROR, except READY when a new
         connection has replaced that one and its features arrive
-        (transport.replaced_connection.starts_afresh). Where the OpenFeature SDK
-        itself makes the provider READY again when a context change ends
+        (transport.replaced_connection.starts_afresh). If that one stops too,
+        STALE is reported again only if READY was reported in between. Where
+        the OpenFeature SDK itself makes the provider READY again when a context change ends
         (JavaScript's web SDK, Swift's), report STALE again after it.
         Resolutions continue from the
         last features, with their usual reasons (for a provider that sends
@@ -2938,7 +2959,7 @@ conformance:
   - id: replaced-connection-carries-on
     check: "where a connection can be closed and another made: one user's context, and a provider, are made and have features. The connection is closed and replaced by one that polls passively. The new one's first request has the user's x-featurehub and contextSha (server-evaluated key), and the features it brings are read through the old context and the provider. Then, once the interval has passed, a flag is read through the old context: exactly one more request. In another run the user's plan is changed from free to paid through the old context, and through the provider, in place of the read: exactly one more request, with paid, and its features are read. In another, the plan changes after the connection is closed and before the new one is made: its first request has paid, and if that request fails, readiness is Stale and not Ready, as the features held are free's. The read is repeated with a client-evaluated key, and all of it for every way the SDK allows a connection to be replaced"
   - id: replaced-connection-starts-afresh
-    check: "where a connection can be closed and another made: one user has features, the connection is stopped by a 403 (and, in another run, a 236 or edge.stale), and it is replaced. At once both flags are false, readiness is Stale and the features held resolve. When the new connection's features arrive readiness is Ready, a provider that was STALE is READY, and their values are read. Then a change of the user's plan (server-evaluated key) makes a request, and its features are read, and with passive polling a read makes one once the interval has passed. In other runs: the new connection gets a 403 too, and each listener is told once more; the plan is changed while the first is stopped, and the new one's first request has the new plan; the 403 comes before any features, and readiness goes Failed, NotReady, Ready; and, where it is supported, catch-and-release is on. If the connection is only closed, or the new one cannot be made, the flags stay as they were. Repeat it for every way the SDK allows a connection to be replaced"
+    check: "where a connection can be closed and another made: one user has features, the connection is stopped by a 403 (and, in another run, a 236 or edge.stale), and it is replaced. At once both flags are false, readiness is Stale and the features held resolve. When the new connection's features arrive readiness is Ready, a provider that was STALE is READY, and their values are read. Then a change of the user's plan (server-evaluated key) makes a request, and its features are read, and with passive polling a read makes one once the interval has passed. In other runs: the new connection gets a 403 too, and each connection listener is told once more, while a provider that is still STALE does not report it again; the plan is changed while the first is stopped, and the new one's first request has the new plan; the 403 comes before any features, and readiness goes Failed, NotReady, Ready; and, where it is supported, catch-and-release is on. If the connection is only closed, or the new one cannot be made, the flags stay as they were. Repeat it for every way the SDK allows a connection to be replaced"
   - id: listeners-still-true
     check: "two connection listeners, and two readiness listeners. The first one told that the connection has failed (and, in other runs, that the environment is stale) replaces the connection at once: the second is not told of it, nor of a readiness that is no longer so. If the new connection fails too, the second is told once. If the first only closes the connection, the second is told"
   - id: start-before-the-user
@@ -3014,7 +3035,7 @@ conformance:
   - id: readiness-broadcast
     check: "the first full set broadcasts Ready once; later full sets that leave readiness Ready broadcast nothing, while a changed feature in one still calls that feature's listeners; after a context change, the new context's full set broadcasts Ready (Stale -> Ready)"
   - id: readiness-transitions
-    check: "readiness never goes Ready -> NotReady (clearing goes Ready -> Stale -> NotReady), never NotReady -> Stale, and never to Failed once a full set has been received; Failed is final; a full set takes Stale -> Ready, except after connection_failed or environment_stale, when it is applied and readiness stays Stale. All of this is for one connection: replaced-connection-starts-afresh is for another in its place"
+    check: "readiness never goes Ready -> NotReady (clearing goes Ready -> Stale -> NotReady), never NotReady -> Stale, and never to Failed once a full set has been received; Failed is final; a full set takes Stale -> Ready, except after connection_failed or environment_stale, when it is applied and readiness stays Stale. All of this is for one connection: replaced-connection-starts-afresh is for another in its place. It is about readiness itself: when one step goes through two values a listener may be told both, in order, or only the last"
   - id: edge-stale-config-ignored
     check: "a streaming config event without an edge.stale key (e.g. {}), or whose data is not an object, is ignored: the stream stays open and nothing is marked stale"
   - id: nullable-strategy-fields
