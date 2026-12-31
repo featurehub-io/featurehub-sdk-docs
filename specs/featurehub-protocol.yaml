@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.28.9
+  version: 1.28.10
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -85,6 +85,14 @@ spec:
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.28.10
+      changes:
+        - "transport.replaced_connection.starts_afresh: if a store has brought features by the time a rejected connection is replaced, readiness becomes Stale, not NotReady. Also what becomes of a connection that is replaced while it is being made, or that brings features and then cannot be made"
+        - "transport.replaced_connection.own_transport: new. A provider of connections that returns nothing is asked once (Ruby asked for ever), and an application's own connection is told the context again at the next build if the first attempt failed"
+        - "repository.connection_events.still_true: listeners are still told of a failure if the replacement one of them started cannot be made (Ruby did not tell them)"
+        - "providers.initialisation.after_a_timeout: a provider that was rejected may keep its stores open"
+        - "featurehub_edge.request_url.host_name_escapes: also with no slash or one after the scheme, and with others after the first two (Swift, C++)"
+        - "conformance: urls-in-logs, listeners-still-true and replaced-connection-starts-afresh have these cases; replaced-while-being-made and transport-context-again are new"
     - version: 1.28.9
       changes:
         - "transport.replaced_connection.starts_afresh: a failure the new connection reports while it is being made is kept (JavaScript and Java lost it), and if a listener replaces the connection again, the newest one is used"
@@ -971,7 +979,9 @@ repository:
       listener is told only if the event is still true when its turn comes:
       if no connection has replaced the one it is about. If the new
       connection has stopped too by then, each is told of that once, not
-      twice. The same goes for readiness: a listener is not told a value that
+      twice. If the replacement cannot be made, the event is still true, and
+      the listeners after that one are told of it, also when it was started
+      from another thread. The same goes for readiness: a listener is not told a value that
       readiness no longer has. No threads or queues are needed for this to go
       wrong: a list of listeners that is gone through is enough.
     late_listeners: >-
@@ -1195,7 +1205,8 @@ transport:
       or edge.stale, no attempts left) is not stopped itself. As it is made,
       connectionFailed and environmentStale become false, so requests are
       made again: by reads, when polling passively, and by a change of the
-      user's context. Readiness that was Failed becomes NotReady. The features
+      user's context. Readiness that was Failed becomes NotReady, or Stale if
+      a store has brought features since it failed. The features
       held stay in use, and readiness stays Stale until a full set arrives,
       which makes it Ready (one that catch-and-release holds back does too).
       A provider that had reported STALE then reports READY. One that was
@@ -1217,12 +1228,30 @@ transport:
       the new connection, not after, and put it back if it cannot be made. A
       listener told of the replacement (that readiness is NotReady, say) may
       replace the connection again: every context and provider then uses the
-      newest one, not the one whose making had not finished.
+      newest one, not the one whose making had not finished. That one is
+      closed once it has been made, unless it is the same object, so that
+      only one connection stays open. One that brings features and then
+      cannot be made leaves the old state as it was, with readiness Stale:
+      nothing will bring those features up to date. Where catch-and-release
+      is on and a listener told of features that are held back replaces the
+      connection, readiness does not become Ready for them, as they are
+      dropped.
     stores: >-
       A provider's stores work again once its connection has been replaced:
       they follow what the new connection brings, and give the repository
       what other processes store. Whether they were kept open while it was
       stopped, or are attached again, is the SDK's choice.
+
+      Where there are threads, a start that has been shut down may still be
+      attaching or closing its stores when the provider is initialised again.
+      It MUST NOT close the ones the newer start has attached.
+    own_transport: >-
+      An application may supply its own connections. If it is asked for one
+      and returns nothing, that is an error, and it is asked once: the SDK
+      MUST NOT go on asking. If a connection fails when it is told the
+      context (contextChanged throws, say), it is told again when the
+      application next builds the context, though the context is the same.
+      Nothing tells it again before then.
     what_reconnects: >-
       What makes the new connection, once one has been closed and its
       configuration is still open, is the SDK's choice: reading a flag when
@@ -1906,7 +1935,9 @@ providers:
       and becomes READY when the first features arrive (events). It closes
       them on shutdown, and when initialisation fails for good: the
       connection was rejected (PROVIDER_FATAL), or the transport's start
-      failed. Otherwise one 503 at start-up would leave every flag at its
+      failed. After a rejection it MAY keep its stores open instead, until
+      shutdown, so that they work once the connection is replaced
+      (transport.replaced_connection.stores). Otherwise one 503 at start-up would leave every flag at its
       default until the application set the provider again. With passive
       polling a resolution asks for them
       (polling_transport.passive_polling.awaiting_features).
@@ -2130,7 +2161,8 @@ featurehub_edge:
       %C3%A9).
 
       The host name is the one the HTTP client would use. Many take any
-      number of slashes after the scheme, and a backslash for one, so
+      number of slashes after the scheme, none included, and a backslash for
+      one, so http:password%61x/, http:/password%61x/, http://\/password%61x/,
       http:///password%61x/, http:/\password%61x/ and http:\/password%61x/
       have the host name password%61x too. Where the platform takes a
       relative URL (a browser's fetch and EventSource do), one is not refused:
@@ -2961,7 +2993,7 @@ conformance:
   - id: stale-unreadable-body
     check: "a 236 whose body is not JSON, then a 236 with features: after the first the environment is not stale and polling carries on; after the second the features are held, and polling has stopped"
   - id: urls-in-logs
-    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Include a host with no http:// or https:// (edge.example.com, and user:password@edge.example.com), and one with a password and no host name (http://user:password/path, where the password is read as the port), and these: user:password/path, user:password, http://user:1/password@edge.example.com, http:/user:password@edge.example.com and http:user:password@edge.example.com (many parsers take the last two for http://). Also user://password/path and //password/path, where the password is read as the host name, and http://user:1/pass?word@edge.example.com, the same with # for the ?, and http://user:1/password%40edge.example.com, where no part of the password is logged but the 1. Also http://password%40edge.example.com/, http://password%2Fx/, http://password%25x/, http://password%C3%A9/, http:///password%61x/, https:///ling@password%C3%A9, http:/\\password%61x/ and http:\\/password%61x/, whose host names have a % in them (%61 matters, as libcurl itself refuses %40 and %25), each with no http:// too: all that is logged is that it is not valid, and no connection is tried nor name looked up. Ignore case when looking for the password, as parsers write host names in lowercase, and look for the start of it alone, as they rewrite the rest. The password has a letter in it, as one that is only digits is a known limit (featurehub_edge.request_url.in_logs). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, is [\"<URL>\"], or has a feature with the URL as any one of its fields (id, key, version, type, value or lock), or as its key with each other field missing in turn, polling, streaming and in a snapshot; and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
+    check: "with every log level recorded, a host with a user, password and query of its own, an API key and a user's context: streaming, polling, a snapshot request and an update, each succeeding, rejected and failing to connect (and given a URL the HTTP client refuses). Include a host with no http:// or https:// (edge.example.com, and user:password@edge.example.com), and one with a password and no host name (http://user:password/path, where the password is read as the port), and these: user:password/path, user:password, http://user:1/password@edge.example.com, http:/user:password@edge.example.com and http:user:password@edge.example.com (many parsers take the last two for http://). Also user://password/path and //password/path, where the password is read as the host name, and http://user:1/pass?word@edge.example.com, the same with # for the ?, and http://user:1/password%40edge.example.com, where no part of the password is logged but the 1. Also http://password%40edge.example.com/, http://password%2Fx/, http://password%25x/, http://password%C3%A9/, http:///password%61x/, https:///ling@password%C3%A9, http:/\\password%61x/, http:\\/password%61x/, http:password%61x/, http:/password%61x/ and http://\\/password%61x/, whose host names have a % in them (%61 matters, as libcurl itself refuses %40 and %25), each with no http:// too: all that is logged is that it is not valid, and no connection is tried nor name looked up. Ignore case when looking for the password, as parsers write host names in lowercase, and look for the start of it alone, as they rewrite the rest. The password has a letter in it, as one that is only digits is a known limit (featurehub_edge.request_url.in_logs). Neither the logs nor any error or event message has the password, the query, the context or the key. The same with a 200 whose body is a short text repeating the request's URL, is [\"<URL>\"], or has a feature with the URL as any one of its fields (id, key, version, type, value or lock), or as its key with each other field missing in turn, polling, streaming and in a snapshot; and, where there is a Redis store, for a Redis URL with a password and a port that is not a number"
   - id: errors-in-logs
     check: "with every log level recorded, FeatureHub answers a poll and an update with a 503 whose status text and Content-Type repeat the request's URL; and, where there is a Redis store, Redis answers with \"ERR unknown command `AUTH`, with args beginning with: `ling`, `always-wonder`\" when connecting and to a read. Neither the logs nor any error or event message has the query, the key or the password. The number 503 and ERR are there. When streaming, both a 503 and a 200 that is not an event stream are answered with such a status text and Content-Type (Rust leaked only with the 200). Where there is a Memcache store, an error whose text has the item's key is not logged with that text. Where there is a YAML store or interceptor, a file that cannot be read is read, for each of: an undefined alias (chago: *always-wonder), the same key twice (flagValues:, and under it always-wonder: 1 and always-wonder: 2), an unclosed quote (chago: \"always-wonder), an unknown tag (chago: !always-wonder 1), nothing but the text always-wonder, that text as flagValues, and an unknown directive (%always-wonder 1, then --- and a valid file). always-wonder is never logged, whether or not the parser accepts the file. Standard output and standard error are recorded too, for all of this, as libraries write there themselves. The line number is only checked where the parser gives it"
   - id: polling-after-a-fork
@@ -3007,9 +3039,13 @@ conformance:
   - id: replaced-connection-carries-on
     check: "where a connection can be closed and another made: one user's context, and a provider, are made and have features. The connection is closed and replaced by one that polls passively. The new one's first request has the user's x-featurehub and contextSha (server-evaluated key), and the features it brings are read through the old context and the provider. Then, once the interval has passed, a flag is read through the old context: exactly one more request. In another run the user's plan is changed from free to paid through the old context, and through the provider, in place of the read: exactly one more request, with paid, and its features are read. In another, the plan changes after the connection is closed and before the new one is made: its first request has paid, and if that request fails, readiness is Stale and not Ready, as the features held are free's. The read is repeated with a client-evaluated key, and all of it for every way the SDK allows a connection to be replaced"
   - id: replaced-connection-starts-afresh
-    check: "where a connection can be closed and another made: one user has features, the connection is stopped by a 403 (and, in another run, a 236 or edge.stale), and it is replaced. At once both flags are false, readiness is Stale and the features held resolve. When the new connection's features arrive readiness is Ready, a provider that was STALE is READY, and their values are read. Then a change of the user's plan (server-evaluated key) makes a request, and its features are read, and with passive polling a read makes one once the interval has passed. In other runs: the new connection gets a 403 too, and each connection listener is told once more, while a provider that is still STALE does not report it again; the plan is changed while the first is stopped, and the new one's first request has the new plan; the 403 comes before any features, and readiness goes Failed, NotReady, Ready, while the provider goes from fatal to an ordinary error as the connection is replaced, and is READY with the features, also with passive polling when the new connection's first request gets a 503 and a read makes the next; the user's plan is changed while the connection is being replaced, and the new one asks for the new plan; the replacement is a transport of the application's own, which is told the user's context; one that reports a 403 while it is being made, which leaves connection_failed true and the listeners told; a readiness listener replaces the connection again when it is told of the first replacement, and the user's context and the provider use the newest one, for a read and for a change of plan; the provider has a store (client-evaluated key), which has the new connection's features written to it, and gives the repository what another process then stores; and, where it is supported, catch-and-release is on. If the connection is only closed, or the new one cannot be made (an invalid timeout, say), the flags and readiness stay as they were. No READY is reported after the new connection has stopped for one that was queued before. Repeat it for every way the SDK allows a connection to be replaced"
+    check: "where a connection can be closed and another made: one user has features, the connection is stopped by a 403 (and, in another run, a 236 or edge.stale), and it is replaced. At once both flags are false, readiness is Stale and the features held resolve. When the new connection's features arrive readiness is Ready, a provider that was STALE is READY, and their values are read. Then a change of the user's plan (server-evaluated key) makes a request, and its features are read, and with passive polling a read makes one once the interval has passed. In other runs: the new connection gets a 403 too, and each connection listener is told once more, while a provider that is still STALE does not report it again; the plan is changed while the first is stopped, and the new one's first request has the new plan; the 403 comes before any features, and readiness goes Failed, NotReady, Ready, while the provider goes from fatal to an ordinary error as the connection is replaced, and is READY with the features, also with passive polling when the new connection's first request gets a 503 and a read makes the next; the user's plan is changed while the connection is being replaced, and the new one asks for the new plan; the replacement is a transport of the application's own, which is told the user's context; one that reports a 403 while it is being made, which leaves connection_failed true and the listeners told; one that brings features and then throws while it is being made, which leaves connection_failed true and readiness Stale; the 403 comes before any features and a store then brings some, and readiness goes Failed, Stale, Ready, with the store's features read in between; a readiness listener replaces the connection again when it is told of the first replacement, and the user's context and the provider use the newest one, for a read and for a change of plan; the provider has a store (client-evaluated key), which has the new connection's features written to it, and gives the repository what another process then stores; and, where it is supported, catch-and-release is on. If the connection is only closed, or the new one cannot be made (an invalid timeout, say), the flags and readiness stay as they were. No READY is reported after the new connection has stopped for one that was queued before. Repeat it for every way the SDK allows a connection to be replaced"
   - id: listeners-still-true
-    check: "two connection listeners, and two readiness listeners. The first one told that the connection has failed (and, in other runs, that the environment is stale) replaces the connection at once: the second is not told of it, nor of a readiness that is no longer so. If the new connection fails too, the second is told once. If the first only closes the connection, the second is told"
+    check: "two connection listeners, and two readiness listeners. The first one told that the connection has failed (and, in other runs, that the environment is stale) replaces the connection at once: the second is not told of it, nor of a readiness that is no longer so. If the new connection fails too, the second is told once. If the first only closes the connection, the second is told, and so it is if the replacement cannot be made (and, with threads, if that is found out on another thread)"
+  - id: replaced-while-being-made
+    check: "where the application can supply its own connections: one reports a 403 while it is being made, and a connection listener replaces it at once. The newer one is the one polled and told the context, connection_failed is false, and the older is closed, unless both are the same object, which is not closed. Where catch-and-release is supported: after a rejected connection is replaced, a listener told of its held back features replaces it again, and readiness is Stale until the newest one's features arrive. A provider of connections that returns nothing is asked once, and what asked for it fails"
+  - id: transport-context-again
+    check: "server-evaluated key, with a connection of the application's own that throws (or fails its result) the first time it is told the context: nothing tells it again by itself. The application builds the same context again and it is told, and then it changes the user's plan and it is told that. The same for a connection that replaced another"
   - id: start-before-the-user
     check: "where an SDK has a call that starts the connection and gives back a context: with a server-evaluated key, start it, then set a user key and build. It is accepted, and another user key after it is refused. Started, and built with no attributes, a user key after that is refused"
   - id: superseded-rejection
