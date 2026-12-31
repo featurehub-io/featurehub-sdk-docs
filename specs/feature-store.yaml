@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.14.3
+  version: 1.14.4
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,9 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.14.4
+      changes:
+        - "store.provider_lifecycle: a client-side provider with a server-evaluated key keeps its stores when its transport's start fails, if one of them has brought its context's features (featurehub-protocol.yaml providers.initialisation.store_has_features)"
     - version: 1.14.3
       changes:
         - "redis_store.on_update and memcache_store.on_update FeatureReceived: in known_features, a feature FeatureHub sends again at the version held replaces the one there. merge, taken literally, kept the older copy, without a lock that had since been set, say (JavaScript). What is written to the store has not changed: only a newer version replaces a stored one"
@@ -251,7 +254,7 @@ store:
     - "the provider attaches its stores, in order, after registering its interceptors and before starting its connection, so stored features are available at once"
     - "used without a provider, a store MUST be created before the connection to FeatureHub starts, and the SDK's documentation MUST say so: the repository does not repeat what it has had, so a store created later can bring back a feature's old key, and does not fill an empty Redis until FeatureHub next has a change. An SDK MAY give a late store what the repository holds"
     - "a store's full set makes the repository ready; the provider's wait for readiness then returns at once, and a polling connection makes its first request in the background"
-    - "the provider closes its stores on shutdown, and when initialisation fails for good (the connection was rejected, or its start failed). After a rejection it MAY keep them open until shutdown instead (featurehub-protocol.yaml transport.replaced_connection.stores). One that is only not ready in time keeps them, and its connection (featurehub-protocol.yaml providers.initialisation.after_a_timeout)"
+    - "the provider closes its stores on shutdown, and when initialisation fails for good (the connection was rejected, or its start failed, but see featurehub-protocol.yaml providers.initialisation.store_has_features). After a rejection it MAY keep them open until shutdown instead (featurehub-protocol.yaml transport.replaced_connection.stores). One that is only not ready in time keeps them, and its connection (featurehub-protocol.yaml providers.initialisation.after_a_timeout)"
     - "it closes only the stores that attached to it. A store that refused, or failed, to attach may be another provider's, which goes on using it"
 
 # ---------------------------------------------------------------------------
