@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.14.4
+  version: 1.14.5
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,11 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.14.5
+      changes:
+        - "raw_feature_updates.which_are_stores: new. A source is a store if its name ends in -store, an application's own included. Ruby's local-yaml is the one exception (Dart and .NET knew only the names listed)"
+        - "redis_store.write.same_sha: a process that has had FeatureHub's full set can tell which copy of a key held twice is out of date (featurehub-protocol.yaml 1.28.14 repository.out_of_date_store.key_held_twice). What is written has not changed"
+        - "conformance: own-store-is-a-store"
     - version: 1.14.4
       changes:
         - "store.provider_lifecycle: a client-side provider with a server-evaluated key keeps its stores when its transport's start fails, if one of them has brought its context's features (featurehub-protocol.yaml providers.initialisation.store_has_features)"
@@ -277,6 +282,12 @@ raw_feature_updates:
       the YAML store. Ruby's is named local-yaml, which it documents, and MAY
       keep that name; a new implementation uses local-yaml-store
     snapshot-store: "the snapshot store (feature-snapshot-protocol.yaml server.snapshot_store); never seen, as it never notifies"
+  which_are_stores: >-
+    A source is a store's if its name ends in "-store", an application's own
+    store included, whatever comes before that: my-cache-store, say. Every
+    other source is FeatureHub, or stands for it. The one exception is Ruby's
+    local-yaml, a store too. An SDK's documentation MUST tell an application
+    that writes a store to end its source's name that way.
   events:
     FeaturesReceived: {fields: [features, source], meaning: "a complete set, replacing all previous features"}
     FeatureReceived: {fields: [feature, source], meaning: "one feature added or changed"}
@@ -639,9 +650,11 @@ redis_store:
       Memcache) keeps the old key or type until the feature next changes, and
       a process that only reads the store does too. If one renamed feature
       took a key another gave up, and only the first has changed since, the
-      store holds that key twice, and a reader can take the out of date one
+      store holds that key twice, and a process that only reads the store can
+      take the out of date one
       (featurehub-protocol.yaml repository.update_rule_other_feature) until
-      the other changes too. It is corrected in the
+      the other changes too. One that has had FeatureHub's full set does not
+      (repository.out_of_date_store.key_held_twice there). It is corrected in the
       server, by a new version for these changes, and not here: the SHA is
       shared by every SDK using the store, so it MUST NOT change.
     merge: "the stored features without the removed ids, then each incoming feature replacing an older copy (or added): by id, incoming wins only if strictly newer (a missing feature counts as version -1). A feature only in Redis, which another process wrote, is kept"
@@ -1090,6 +1103,7 @@ conformance:
   - {id: redis-removes-unwritten, check: "a new feature from FeatureHub cannot be written, and another process then stores it. A full set that leaves it out removes it from Redis, and a refresh does not bring it back. It is kept if the stored copy is newer than the one received, and so is a feature this process never had"}
   - {id: redis-older-set-keeps-newer, check: "version 5 of a feature cannot be written, and a full set then has it at version 1: the repository has 5, and so does Redis once the set is written. Also with Redis emptied before the set arrives. If the set has it under another key, the set's is used"}
   - {id: redis-first-set-after-singles, check: "with Redis empty and no full set yet, version 5 of a feature arrives alone: nothing is written. The first full set then has it at version 1: the repository has 5, and so does Redis"}
+  - {id: own-store-is-a-store, check: "a store of the application's own, whose source is my-cache-store, brings a full set, and FeatureHub's first request fails: the source has not answered (featurehub-protocol.yaml polling_transport.context_changed.same_context), and the shared store does not take the set for FeatureHub's. A source of another name, my-cache, counts as FeatureHub"}
   - {id: store-does-not-undo-renames, check: "featurehub-protocol.yaml conformance renamed-feature-store"}
   - {id: redis-refresh-keeps-renames, check: "Redis holds id 1 at version 1 with key old, and FeatureHub's full set has it at version 1 with key new. Another process then writes a newer version of another feature: after the refresh that feature is new, new still has its value, and old has none. The same where the two copies at version 1 have the same key and differ in lock, value and strategies: the repository still has FeatureHub's. In another run the rename comes from FeatureHub as a single feature, with no full set before it: after the first load, and after a refresh, new has its value, and old has none"}
   - {id: redis-emptied-after-merge, check: "this process holds features 1 and 2; another deletes 1 and adds 3; this one, which has not refreshed since, writes a newer 2. Redis is emptied, and this one writes a newer 2 again: Redis has 2 and 3, not 1. A refresh then gives the repository 3 (undelivered)"}

@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.28.13
+  version: 1.28.14
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -85,6 +85,15 @@ spec:
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.28.14
+      changes:
+        - "repository.out_of_date_store.key_held_twice: new. A store's copy that is known to be out of date is set aside before one feature is chosen for each key. update_rule_other_feature said not to work around a key held twice, which is now only for a process that cannot tell which copy is out of date (Python, JavaScript)"
+        - "repository.out_of_date_store.key_in_use: wider. A renamed feature keeps its key when the store's copy of it is older too, not only at the same version (Swift)"
+        - "polling_transport.context_changed.initialised_again: new. With a client-evaluated key and an interval of 0, initialising again asks once more if no request has succeeded (Java and .NET did not)"
+        - "providers.context_change.requests.changed_by_a_listener: new. A context changed by a listener that is being told of a change: the older one is not asked for, used or told of after the newer one (JavaScript, Python, Java, .NET)"
+        - "polling_transport.context_changed.same_context: a full set and then an error from contextChanged counts as answered"
+        - "a source is a store if its name ends in -store: feature-store.yaml 1.14.5 raw_feature_updates.which_are_stores"
+        - "conformance: renamed-feature-store, polling-zero-interval, transport-context-again and context-changed-by-a-listener have these cases"
     - version: 1.28.13
       changes:
         - "polling_transport.context_changed.same_context: a clarification. What counts as the source's answer: any full set that is not from a store, an empty one too, brought by the connection in use, not by one it replaced (Dart, JavaScript, Swift). Asking again once the polling interval has passed is allowed, as an ordinary refresh (.NET)"
@@ -813,6 +822,11 @@ polling_transport:
       what that one brought is not its answer, so if the new connection's
       first request fails, the same context given again asks again.
 
+      A transport whose contextChanged brings that full set and then throws
+      has answered as well: its error is logged or given to the caller as
+      usual, but the same context given again asks nothing. An error before
+      any full set is a request that failed.
+
       An SDK MAY treat being given the same context again as an ordinary
       refresh, as reading a flag with passive polling is: it asks only if
       the polling interval has passed since the last request, and never with
@@ -822,6 +836,14 @@ polling_transport:
       A provider's resolution is not such a
       request (providers.context_change.single_context: it does not ask the
       source again, except as passive_polling.awaiting_features says).
+    initialised_again: >-
+      With a client-evaluated key no context is sent, so building another
+      one is not asking again, and need not make a request. With an interval
+      of 0 that would leave an application whose first request failed with
+      no way to ask, so initialising again (the SDK's init, or the
+      provider's) MUST make one more request if none has succeeded yet, and
+      the connection has not stopped for good. Once one has succeeded it
+      makes none for this reason.
   failed_refresh: >-
     A refreshIfStale that fails, a custom transport's included, is logged and
     the features held are used. It MUST NOT fail the resolution that asked
@@ -1126,10 +1148,13 @@ repository:
     version. Otherwise each would replace the other on every poll. In a
     shared store's set, which is one environment's, take the last in the
     array instead: a store appends what it adds, so that is the one made
-    again. Known limit: after renames with no new version a store can hold a
+    again. After renames with no new version a store can hold a
     key twice for another reason, and the last can be the out of date one
-    (feature-store.yaml redis_store.write.same_sha). SDKs MUST NOT work
-    around it. If either feature has no id, update_rule applies.
+    (feature-store.yaml redis_store.write.same_sha). A process that has had
+    FeatureHub's full set can tell, and sets that one aside first
+    (out_of_date_store.key_held_twice). Known limit: one that has not, as it
+    only reads the store, say, cannot tell which copy is out of date, takes
+    the last, and MUST NOT work around it. If either feature has no id, update_rule applies.
   renamed_feature:
     rule: >-
       A feature is its id, and its key can change. When a feature arrives,
@@ -1195,7 +1220,20 @@ repository:
       order of the set, and the other one is ignored. This is for a kept
       feature whose key differs from the store's; if only its type does,
       update_rule_other_feature applies, as the other one may have been made
-      again.
+      again. It goes for every feature the store has under another key than
+      the one held, at the version held or a lower one
+      (renamed_feature.versions rejects that copy): either way the store's
+      set is from before the rename, so what it has under the new key is too.
+    key_held_twice: >-
+      The store's set can have an out of date copy (under another key than
+      the one held, at the version held or a lower one) and another feature
+      under the same key: one renamed to the key the first gave up, and
+      changed since. Set the out of date copies aside before taking one
+      feature for each key (update_rule_other_feature), so the other is
+      applied wherever it is in the array. A copy set aside still counts as
+      in the set, so its feature is not removed. Otherwise the out of date
+      copy could be the one taken, and the feature that has the key now
+      would be lost.
     context_change: >-
       With a source that is sent the context, FeatureHub's full set has to be
       for the current context: a change of context starts this rule again, as
@@ -1701,6 +1739,16 @@ providers:
         after it, nor ask again, and a wait for the features ends. Making
         the change of context and marking the repository Stale one step
         avoids this.
+      changed_by_a_listener: >-
+        A listener of the application's that is told of something during a
+        change of context (that readiness is Stale, say), or as the
+        connection for it is made, may change the user's context again, from
+        paid to gold, say. The change to gold then happens inside the change
+        to paid. Once the listener returns, the change to paid MUST NOT carry
+        on: paid is not asked for after gold, its features are not used, and
+        no store, transport or other listener is told of paid after it has
+        been told of gold. The call that made the change to paid waits for
+        gold's features, or returns.
     invalid_context:
       applies_to: "client-side providers that send the context, which the OpenFeature SDK gives one context at a time. One that evaluates locally has nothing to fetch, so only the resolutions are INVALID_CONTEXT. A server-side provider's resolution with such a context is an INVALID_CONTEXT error and affects nothing else"
       rule: >-
@@ -1824,7 +1872,9 @@ providers:
           updates have stopped for good. Features that arrived only after
           its initialisation had timed out count. A provider with a
           client-evaluated key keeps its connection and makes no request
-          either, whatever context it is given. afterwards.no_user_key is
+          either, whatever context it is given, except as
+          polling_transport.context_changed.initialised_again says (its
+          features are a store's, and its one request failed). afterwards.no_user_key is
           for a provider that is not running. This is for OpenFeature
           providers, which can be initialised again without the application
           meaning to fetch anything. An SDK used directly MAY make one
@@ -2983,7 +3033,7 @@ conformance:
   - id: polling-cache-control-ignored
     check: "a Cache-Control max-age on a 200 or 236 response (with no pollInterval) leaves the configured poll interval unchanged"
   - id: polling-zero-interval
-    check: "with an interval of 0, activePolling and passivePolling (FeatureHub and snapshot) make exactly one request, however many resolutions follow and whatever pollInterval says; the transport does not stop or fail"
+    check: "with an interval of 0, activePolling and passivePolling (FeatureHub and snapshot) make exactly one request, however many resolutions follow and whatever pollInterval says; the transport does not stop or fail. In another run, with a client-evaluated key, that request gets a 503: initialising again makes exactly one more, and its features are read. Initialising once more after that makes none"
   - id: polling-negative-interval
     check: "a negative poll interval is a validation error"
   - id: polling-minimum-interval
@@ -3132,7 +3182,7 @@ conformance:
   - id: store-has-features
     check: "client-side provider, server-evaluated key, and a connection of the application's own whose start fails after a store has brought the features of the one user's context: READY, with the store's features. Given the same context again it asks again, and FeatureHub's features are read once they come"
   - id: transport-context-again
-    check: "server-evaluated key, with a connection of the application's own that throws (or fails its result) the first time it is told the context: nothing tells it again by itself. The application builds the same context again and it is told, and then it changes the user's plan and it is told that. The same for a connection that replaced another. In another run a store brings features for the context, so readiness is Ready, and the first request then fails (a 503, with an interval of 0, and a transport of the application's own that fails): the same context given again, through the SDK and through a client-side provider, asks once more, the store's features are read meanwhile, and FeatureHub's are read once they come. Given again after that, before the polling interval has passed, nothing is asked, and the same if what came was an empty set. In another run a connection that has answered is rejected and replaced, and the new one's first request fails: the same context given again asks once more"
+    check: "server-evaluated key, with a connection of the application's own that throws (or fails its result) the first time it is told the context: nothing tells it again by itself. The application builds the same context again and it is told, and then it changes the user's plan and it is told that. The same for a connection that replaced another. In another run a store brings features for the context, so readiness is Ready, and the first request then fails (a 503, with an interval of 0, and a transport of the application's own that fails): the same context given again, through the SDK and through a client-side provider, asks once more, the store's features are read meanwhile, and FeatureHub's are read once they come. Given again after that, before the polling interval has passed, nothing is asked, and the same if what came was an empty set. In another run a connection that has answered is rejected and replaced, and the new one's first request fails: the same context given again asks once more. In another a connection of the application's own brings a full set and then throws: the same context given again asks nothing"
   - id: start-before-the-user
     check: "where an SDK has a call that starts the connection and gives back a context: with a server-evaluated key, start it, then set a user key and build. It is accepted, and another user key after it is refused. Started, and built with no attributes, a user key after that is refused"
   - id: superseded-rejection
@@ -3150,7 +3200,7 @@ conformance:
   - id: renamed-feature-late-update
     check: "holding id 1 with key new and version 2, a single feature with id 1, key old and version 1 changes nothing: old still has no value"
   - id: renamed-feature-store
-    check: "FeatureHub's full set has id 1, version 1 with key new. A store then sends a full set, and in another run a single feature, with id 1, version 1 and key old: new keeps its value, old has none, and no listener is called. The same with the key unchanged and another type: the type held stays. Then the store sends id 1 at version 2 with key newer: newer has the value and new has none. With the store's features first, FeatureHub's full set with key new renames the store's. Also with the store's full set having id 1, version 1, key old and id 2, key new, at version 1 and at version 5, in either order, where FeatureHub's set had only id 1 with key new: new keeps id 1's value and old has none. Where the source is sent the context: FeatureHub's set for a user's plan free has id 1, version 1, key new, the plan changes to paid, and a store then sends the features for paid with id 1, version 1, key old: the value for free is under neither key"
+    check: "FeatureHub's full set has id 1, version 1 with key new. A store then sends a full set, and in another run a single feature, with id 1, version 1 and key old: new keeps its value, old has none, and no listener is called. The same with the key unchanged and another type: the type held stays. Then the store sends id 1 at version 2 with key newer: newer has the value and new has none. With the store's features first, FeatureHub's full set with key new renames the store's. Also with the store's full set having id 1, version 1, key old and id 2, key new, at version 1 and at version 5, in either order, where FeatureHub's set had only id 1 with key new: new keeps id 1's value and old has none. The same where FeatureHub's set had id 1 at version 2 with key new. A key held twice: FeatureHub's set has id 1, version 1, key b and id 2, version 1, key c, renamed from a and b with no new version. A store's set then has id 1, version 2, key b and id 2, version 1, key b, in both orders: b has id 1's value at version 2, and c keeps id 2's. An SDK SHOULD also try every such set: with FeatureHub's set of 3 features held, a store's set of them with every arrangement over 4 keys (two with the same key included), every version up to the one held, and every order, where each copy with the key held is the one held: nothing held changes, and no listener is called. Where the source is sent the context: FeatureHub's set for a user's plan free has id 1, version 1, key new, the plan changes to paid, and a store then sends the features for paid with id 1, version 1, key old: the value for free is under neither key"
   - id: new-context-older-version
     check: "holding a feature at version 5 for a user's plan free, the plan changes to paid, and the full set for paid, from FeatureHub and in another run from a store, has it at version 4: the value for paid is used. A second full set with version 3 then changes nothing"
   - id: new-context-single-update
@@ -3168,7 +3218,7 @@ conformance:
   - id: early-context-features
     check: "(SDKs with threads) server-evaluated key, polling passively, with the features held for a user's plan free: the plan changes to paid, and a flag is read on another thread after the context has changed and before the repository is marked Stale, so that the read's request is answered with the full set for paid first. The server gets one request with paid, readiness ends Ready, the wait for the change ends, and paid's features are held. An SDK where the two are one step passes by showing that the read cannot come between them"
   - id: context-changed-by-a-listener
-    check: "a listener told of the free plan's full set changes the user's plan to paid at once, with a readiness listener and with a feature listener: readiness is Stale, a wait for the paid plan's features does not end until its full set arrives, and that set replaces everything held, though its versions are lower"
+    check: "a listener told of the free plan's full set changes the user's plan to paid at once, with a readiness listener and with a feature listener: readiness is Stale, a wait for the paid plan's features does not end until its full set arrives, and that set replaces everything held, though its versions are lower. In another run the application changes the plan from free to paid, and a readiness listener told that it is Stale changes it to gold at once: the last request made, and the last context a store and a transport of the application's own are told, is gold, whether or not paid was asked for before it, and gold's features are read. Every way of connecting that the SDK has, and a listener told of something as the connection is made"
   - id: invalid-context
     check: "(client-side providers that send the context) a change to an invalid context while a valid one is pending: ERROR with INVALID_CONTEXT, and nothing when the pending features arrive or its time runs out; resolutions are INVALID_CONTEXT; the valid context given again reports CONTEXT_CHANGED and resolves. Initialising with an invalid context fails with INVALID_CONTEXT and makes no request, and a 403 to the next valid context's first request is PROVIDER_FATAL"
   - id: same-context-repeated
