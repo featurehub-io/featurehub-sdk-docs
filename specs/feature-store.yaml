@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.13.2
+  version: 1.14.0
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,11 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.14.0
+      changes:
+        - "redis_store.attach.on_error.never_filled: new, for Memcache too. If the store was empty when first read and FeatureHub's full set was then given up, each refresh writes it until that succeeds, as long as this process has seen no features there. The store stayed empty until FeatureHub next had a change, so a process that only reads it had no features"
+        - "redis_store.refresh_keeps_renames: covers everything in FeatureHub's copy, lock, value and strategies included, and what the repository is given as well. C++, .NET and Java took the stored copy, or part of it"
+        - "conformance: store-never-filled; redis-refresh-keeps-renames has a lock, a value and strategies"
     - version: 1.13.2
       changes:
         - "redis_store.on_update.full_set_removes_newer: new. Says why a full set removes a feature it leaves out even if the stored copy is newer, for Redis and Memcache. No behaviour changes"
@@ -452,13 +457,34 @@ redis_store:
       process adds meanwhile is kept. Only a Memcache set that is too large is
       not tried again, until FeatureHub changes it. Once the write has
       succeeded, or the first read has shown that there was nothing to write, a
-      refresh only reads, and a later write is given up as write_given_up says.
+      refresh only reads, and a later write is given up as write_given_up
+      says, but for never_filled.
+    never_filled: >-
+      The store had no features when it was first read, FeatureHub had sent no
+      full set by then, and the write of the one it sent later was given up.
+      Each refresh, one made on reconnecting included, then writes
+      known_features, as it is by then, until that succeeds. This is only
+      while a refresh finds no features there and last_features is null: this
+      process has never read any there nor written any, so it cannot bring
+      back one that was deleted from it. Without it the store would stay
+      empty until FeatureHub next had a change, and a process that only reads
+      the store would have no features. It is an ordinary write, that removes
+      nothing: if another process stores its features first, they are merged.
+      If a refresh finds that another process has stored some, it loads them
+      as write_given_up says, writes nothing, and this no longer applies. It
+      MUST NOT be handled as first_write_given_up is: that removes the stored
+      features the set leaves out, so what another process had added
+      (JavaScript did). With only single features nothing is written
+      (known_features is null). Nor is it when an update is waiting, as that
+      writes the whole set. A Memcache set that is too large is not tried
+      again, until FeatureHub changes it.
   refresh: >-
     Read the sha key; if set and different from last_sha, set last_sha and
     load the features (last_features, and notify). It only reads: if Redis
     holds nothing it changes nothing (except the first successful read after
     an attach that failed, and until its write succeeds: attach.on_error,
-    first_write_given_up). A process that has been disconnected
+    first_write_given_up; and a set that has never been written to a store
+    that has had none: never_filled). A process that has been disconnected
     may hold features that have since been deleted, so what Redis has lost is
     written by the next update from FeatureHub, never by a refresh, including
     one made on reconnecting to Redis.
@@ -484,8 +510,11 @@ redis_store:
     When a refresh sets known_features and notifies the repository, a feature
     FeatureHub has sent this process stays as it was sent if the stored copy
     has the same version: the stored one may be from before a rename or a
-    change of type. A newer stored copy is used. Otherwise the old key would
-    be in known_features, and be written if Redis is later found empty.
+    change of type. That is the whole of FeatureHub's copy, its lock, value
+    and strategies included, not only its key and type, and it is so both in
+    known_features and in what the repository is given. A newer stored copy
+    is used. Otherwise the old copy would be in known_features, and be
+    written if Redis is later found empty.
   write_given_up:
     why: >-
       After the last attempt the repository has an update that Redis does
@@ -700,7 +729,7 @@ memcache_store:
       - run refresh
       - every refreshInterval, run refresh
     complete_when: "the first refresh is done, so stored features are available before the connection starts"
-    on_error: "Memcache out of reach: log it, and still follow updates, as it may come back. The first read that succeeds then does what attaching would have, removals included: redis_store.attach.on_error, like_attaching and first_write_given_up"
+    on_error: "Memcache out of reach: log it, and still follow updates, as it may come back. The first read that succeeds then does what attaching would have, removals included: redis_store.attach.on_error, like_attaching and first_write_given_up. never_filled applies as well"
   read: >-
     gets the item: the stored features and the CAS token. No item: no
     features, no token. A value that is unreadable (not JSON, not an array,
@@ -714,7 +743,8 @@ memcache_store:
     not known_features, which remember replaces.
   refresh: >-
     read. If there are no features (no item, or unreadable) change nothing:
-    do not notify an empty set, or write anything. Otherwise, if
+    do not notify an empty set, or write anything (but for
+    redis_store.attach.on_error, never_filled). Otherwise, if
     SHA(stored) != last_sha, remember(stored) and notify(features, stored,
     source = memcache-store). A stored [] is a set, and is notified.
   refresh_must_not_replace_newer: >-
@@ -1029,10 +1059,11 @@ conformance:
   - {id: redis-older-set-keeps-newer, check: "version 5 of a feature cannot be written, and a full set then has it at version 1: the repository has 5, and so does Redis once the set is written. Also with Redis emptied before the set arrives. If the set has it under another key, the set's is used"}
   - {id: redis-first-set-after-singles, check: "with Redis empty and no full set yet, version 5 of a feature arrives alone: nothing is written. The first full set then has it at version 1: the repository has 5, and so does Redis"}
   - {id: store-does-not-undo-renames, check: "featurehub-protocol.yaml conformance renamed-feature-store"}
-  - {id: redis-refresh-keeps-renames, check: "Redis holds id 1 at version 1 with key old, and FeatureHub's full set has it at version 1 with key new. Another process then writes a newer version of another feature: after the refresh that feature is new, new still has its value, and old has none"}
+  - {id: redis-refresh-keeps-renames, check: "Redis holds id 1 at version 1 with key old, and FeatureHub's full set has it at version 1 with key new. Another process then writes a newer version of another feature: after the refresh that feature is new, new still has its value, and old has none. The same where the two copies at version 1 have the same key and differ in lock, value and strategies: the repository still has FeatureHub's"}
   - {id: redis-emptied-after-merge, check: "this process holds features 1 and 2; another deletes 1 and adds 3; this one, which has not refreshed since, writes a newer 2. Redis is emptied, and this one writes a newer 2 again: Redis has 2 and 3, not 1. A refresh then gives the repository 3 (undelivered)"}
   - {id: store-late-first-read, check: "Redis or Memcache cannot be read while the store attaches, and FeatureHub sends a full set. Once it can be read: if it is empty, the next refresh writes the set, with no new update from FeatureHub; if it has a feature the set leaves out, that is removed, and the repository is not given it, whether a refresh, an update, a full set or a deletion comes first"}
   - {id: store-first-write-given-up, check: "as store-late-first-read, with a stored feature the set leaves out, and the write that follows the first read failing until it is given up, at two refreshes in a row: the stored features are unchanged, and the repository is not given the one left out. Another process then adds a feature, and writing works again: the next refresh, with no new update from FeatureHub, writes the set, without the feature left out and with the added one, which the repository then has. After that the store is emptied, and a refresh writes nothing. The same for a set FeatureHub sends while the store connects. With only a single feature from FeatureHub before the first read, newer than the stored one, and that write given up: the repository has every stored feature, and the newer version of that one"}
+  - {id: store-never-filled, check: "Redis or Memcache is empty when the store attaches, FeatureHub then sends a full set, and its write is given up. While writing still fails, a refresh leaves the store empty, and a newer version and a deletion from FeatureHub are given up too. Once writing works the next refresh, with no new update from FeatureHub, writes the set as it is by then. The store is emptied after that, and a refresh writes nothing. In another run another process stores a set before that refresh, with a newer version of one feature, a new feature, and without one of FeatureHub's: the store is unchanged after the refresh, and the repository has the newer version, the new feature, and still the one that could not be written; the store is then emptied, and a refresh writes nothing. With only a single feature from FeatureHub, nothing is written"}
   - {id: store-refused-stays-open, check: "where a store object can be given to two providers: the second is refused, and shutting it down leaves the store working for the first"}
   - {id: local-storage-per-context, check: "for a server-evaluated key, features stored for one context are not loaded by a start with another (it stays not ready), and after a context change features are stored for the new context"}
   - {id: store-nothing-valid, check: "with features held, the store's item becomes [{}] with a new SHA (Redis, Memcache, and either in read-only mode): the features stay as they were, and are replaced once the item is repaired, with the same SHA. With browser storage, an item {\"a\":{}} leaves the provider not ready"}
