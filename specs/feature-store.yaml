@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.14.2
+  version: 1.14.3
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,10 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.14.3
+      changes:
+        - "redis_store.on_update and memcache_store.on_update FeatureReceived: in known_features, a feature FeatureHub sends again at the version held replaces the one there. merge, taken literally, kept the older copy, without a lock that had since been set, say (JavaScript). What is written to the store has not changed: only a newer version replaces a stored one"
+        - "conformance: redis-follows-first has this case"
     - version: 1.14.2
       changes:
         - "store.provider_lifecycle: a store is created before the connection to FeatureHub starts, and each SDK's documentation says so. A provider whose connection was rejected may keep its stores open"
@@ -574,7 +578,7 @@ redis_store:
       - "removed also has each feature in received that is not in last_features (it could not be written, but another process has stored it since), unless the copy an attempt reads is newer than the one received: that one has been made again, and is kept"
       - write the set, removing removed
     FeatureReceived:
-      - "if known_features is not null: known_features = merge(the feature, known_features, none)"
+      - "if known_features is not null: known_features = merge(the feature, known_features, none), but the feature also replaces one there at the same version, as in the repository (its lock, strategies, value or key can change with no new version): what FeatureHub sent last wins"
       - write the feature (nothing removed)
     FeatureDeleted:
       - "if known_features is not null: take the same feature out of it"
@@ -797,7 +801,7 @@ memcache_store:
       - known_features = the set
       - write the set, removing removed
     FeatureReceived:
-      - "if known_features is not null: known_features = merge(the feature, known_features, none)"
+      - "if known_features is not null: known_features = merge(the feature, known_features, none), but the feature also replaces one there at the same version, as in the repository (its lock, strategies, value or key can change with no new version): what FeatureHub sent last wins"
       - write the feature (nothing removed)
     FeatureDeleted:
       - "removed: the stored features with that id (or, with no id, that key), worked out from what each attempt reads. A feature made again with the key has a new id and is kept"
@@ -1070,7 +1074,7 @@ conformance:
   - {id: redis-sha-compatible, check: "the stored sha matches the SHA algorithm's test vectors and the TypeScript implementation"}
   - {id: redis-merge, check: "a write after another process wrote keeps the higher version of each feature"}
   - {id: redis-removals, check: "a full set that leaves out a feature this process last saw removes it, though no version changed; one that leaves out a feature another process added since keeps it; a deletion removes the feature even if another process wrote first, and leaves a feature made again with the same key (a new id)"}
-  - {id: redis-follows-first, check: "a full set, an update and a deletion that arrive while the store is connecting to Redis are written once it has connected; the features Redis held do not replace that full set in the repository"}
+  - {id: redis-follows-first, check: "a full set, an update and a deletion that arrive while the store is connecting to Redis are written once it has connected; the features Redis held do not replace that full set in the repository. If the update has the same version as the full set's and a lock, the feature is written with the lock; an update with an older version changes nothing"}
   - {id: redis-no-lone-feature, check: "a single update with Redis empty writes nothing if the store has seen no full set, and the whole set if it has"}
   - {id: redis-refresh-only-reads, check: "a refresh, or a reconnection, that finds Redis empty writes nothing; the next full set writes it"}
   - {id: redis-featurehub-only, check: "features another store supplied are not written to Redis"}
