@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.28.12
+  version: 1.28.13
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -85,6 +85,12 @@ spec:
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.28.13
+      changes:
+        - "polling_transport.context_changed.same_context: a clarification. What counts as the source's answer: any full set that is not from a store, an empty one too, brought by the connection in use, not by one it replaced (Dart, JavaScript, Swift). Asking again once the polling interval has passed is allowed, as an ordinary refresh (.NET)"
+        - "repository.connection_events.no_locks: a provider still hears of changes while a listener of the application's is blocked (Swift)"
+        - "repository.connection_events.superseded: what a replaced connection reports while it is still being made is ignored, where the SDK can tell which connection reported it (Python, JavaScript)"
+        - "conformance: transport-context-again, listeners-still-true and replaced-while-being-made have these cases"
     - version: 1.28.12
       changes:
         - "repository.connection_events.no_locks: wider. Nothing may be left waiting for a listener to finish, whether or not it waits for a lock: Ruby, C++ and Rust could hang or stall without holding one. superseded and loggers are new"
@@ -799,6 +805,20 @@ polling_transport:
       of the application's own, too. Meanwhile the store's features stay in
       use and readiness stays Ready, as they are this context's. Once the
       source has answered, or has stopped for good, nothing is asked.
+
+      The source has answered once it has brought a full set for this
+      context, even an empty one. Any source that is not a store counts,
+      whatever it is called, so a transport of the application's own does
+      too. Only the connection in use counts: if it has replaced another,
+      what that one brought is not its answer, so if the new connection's
+      first request fails, the same context given again asks again.
+
+      An SDK MAY treat being given the same context again as an ordinary
+      refresh, as reading a flag with passive polling is: it asks only if
+      the polling interval has passed since the last request, and never with
+      an interval of 0 or once the source has stopped for good. Nothing
+      waits for that request.
+
       A provider's resolution is not such a
       request (providers.context_change.single_context: it does not ask the
       source again, except as passive_polling.awaiting_features says).
@@ -1017,12 +1037,19 @@ repository:
       connection that is still being made, by the thread in the listener;
       and a listener that blocks a worker thread of an async runtime holds
       up the tasks the SDK runs there. A listener may still hold up the
-      other listeners.
+      application's other listeners, but not the SDK's own: a provider MUST
+      still hear of changes, and report its events, while a listener of the
+      application's is blocked.
     superseded: >-
       So another thread can make a connection while an older one is still
       being made. The older one finishing late MUST NOT undo the newer one's
       state, take its place, or be taken for it. It is closed, unless both
       are the same object (transport.replaced_connection).
+
+      What the older one still reports while it is being made (features, a
+      failure, a stale environment) is ignored too, where the SDK can tell
+      which connection reported it. If both are the same object, its reports
+      count. An SDK that cannot tell says so in its documentation.
     loggers: >-
       no_locks is not required of an application's logger, but an SDK SHOULD
       NOT hold a lock when it calls one. Where it may, its documentation
@@ -3099,13 +3126,13 @@ conformance:
   - id: replaced-connection-starts-afresh
     check: "where a connection can be closed and another made: one user has features, the connection is stopped by a 403 (and, in another run, a 236 or edge.stale), and it is replaced. At once both flags are false, readiness is Stale and the features held resolve. When the new connection's features arrive readiness is Ready, a provider that was STALE is READY, and their values are read. Then a change of the user's plan (server-evaluated key) makes a request, and its features are read, and with passive polling a read makes one once the interval has passed. In other runs: the new connection gets a 403 too, and each connection listener is told once more, while a provider that is still STALE does not report it again; the plan is changed while the first is stopped, and the new one's first request has the new plan; the 403 comes before any features, and readiness goes Failed, NotReady, Ready, while the provider goes from fatal to an ordinary error as the connection is replaced, and is READY with the features, also with passive polling when the new connection's first request gets a 503 and a read makes the next; the user's plan is changed while the connection is being replaced, and the new one asks for the new plan; the replacement is a transport of the application's own, which is told the user's context; one that reports a 403 while it is being made, which leaves connection_failed true and the listeners told; one that brings features and then throws while it is being made, which leaves connection_failed true and readiness Stale; the 403 comes before any features and a store then brings some, and readiness goes Failed, Stale, Ready, with the store's features read in between; a readiness listener replaces the connection again when it is told of the first replacement, and the user's context and the provider use the newest one, for a read and for a change of plan; the provider has a store (client-evaluated key), which has the new connection's features written to it, and gives the repository what another process then stores; and, where it is supported, catch-and-release is on. If the connection is only closed, or the new one cannot be made (an invalid timeout, say), the flags and readiness stay as they were. No READY is reported after the new connection has stopped for one that was queued before. Repeat it for every way the SDK allows a connection to be replaced"
   - id: listeners-still-true
-    check: "two connection listeners, and two readiness listeners. The first one told that the connection has failed (and, in other runs, that the environment is stale) replaces the connection at once: the second is not told of it, nor of a readiness that is no longer so. If the new connection fails too, the second is told once. If the first only closes the connection, the second is told, and so it is if the replacement cannot be made (and, with threads, if that is found out on another thread). With threads: in one more run the first listener has another thread replace the connection, change the user's plan and read a flag, and waits for it, for a connection that failed after it was made and for one that fails while it is being made: nothing hangs. In others that thread closes the connection, the listener itself reads a flag with passive polling, and, with a store, the listener is told of the features the store brings: nothing waits for the listener for more than a second. A connection that finishes being made after a newer one was made leaves the newer one in use, with its state, and is closed"
+    check: "two connection listeners, and two readiness listeners. The first one told that the connection has failed (and, in other runs, that the environment is stale) replaces the connection at once: the second is not told of it, nor of a readiness that is no longer so. If the new connection fails too, the second is told once. If the first only closes the connection, the second is told, and so it is if the replacement cannot be made (and, with threads, if that is found out on another thread). With threads: in one more run the first listener has another thread replace the connection, change the user's plan and read a flag, and waits for it, for a connection that failed after it was made and for one that fails while it is being made: nothing hangs. In others that thread closes the connection, the listener itself reads a flag with passive polling, and, with a store, the listener is told of the features the store brings: nothing waits for the listener for more than a second. While a listener of the application's is blocked, a provider still reports that the connection has failed. A connection that finishes being made after a newer one was made leaves the newer one in use, with its state, and is closed"
   - id: replaced-while-being-made
-    check: "where the application can supply its own connections: one reports a 403 while it is being made, and a connection listener replaces it at once. The newer one is the one polled and told the context, connection_failed is false, and the older is closed, unless both are the same object, which is not closed. Where catch-and-release is supported: after a rejected connection is replaced, a listener told of its held back features replaces it again, and readiness is Stale until the newest one's features arrive. In another run it is replaced again only later, with its first features still held back: readiness goes from Ready to Stale, and stays Ready if they had been released. A provider of connections that returns nothing is asked once, and what asked for it fails"
+    check: "where the application can supply its own connections: one reports a 403 while it is being made, and a connection listener replaces it at once. The newer one is the one polled and told the context, connection_failed is false, and the older is closed, unless both are the same object, which is not closed. Where the SDK can tell which connection reported something: in other runs the older one, once replaced and still being made, reports features, a 403 and a stale environment, and the newer one's state and features do not change. Where catch-and-release is supported: after a rejected connection is replaced, a listener told of its held back features replaces it again, and readiness is Stale until the newest one's features arrive. In another run it is replaced again only later, with its first features still held back: readiness goes from Ready to Stale, and stays Ready if they had been released. A provider of connections that returns nothing is asked once, and what asked for it fails"
   - id: store-has-features
     check: "client-side provider, server-evaluated key, and a connection of the application's own whose start fails after a store has brought the features of the one user's context: READY, with the store's features. Given the same context again it asks again, and FeatureHub's features are read once they come"
   - id: transport-context-again
-    check: "server-evaluated key, with a connection of the application's own that throws (or fails its result) the first time it is told the context: nothing tells it again by itself. The application builds the same context again and it is told, and then it changes the user's plan and it is told that. The same for a connection that replaced another. In another run a store brings features for the context, so readiness is Ready, and the first request then fails (a 503, with an interval of 0, and a transport of the application's own that fails): the same context given again, through the SDK and through a client-side provider, asks once more, the store's features are read meanwhile, and FeatureHub's are read once they come. Given again after that, nothing is asked"
+    check: "server-evaluated key, with a connection of the application's own that throws (or fails its result) the first time it is told the context: nothing tells it again by itself. The application builds the same context again and it is told, and then it changes the user's plan and it is told that. The same for a connection that replaced another. In another run a store brings features for the context, so readiness is Ready, and the first request then fails (a 503, with an interval of 0, and a transport of the application's own that fails): the same context given again, through the SDK and through a client-side provider, asks once more, the store's features are read meanwhile, and FeatureHub's are read once they come. Given again after that, before the polling interval has passed, nothing is asked, and the same if what came was an empty set. In another run a connection that has answered is rejected and replaced, and the new one's first request fails: the same context given again asks once more"
   - id: start-before-the-user
     check: "where an SDK has a call that starts the connection and gives back a context: with a server-evaluated key, start it, then set a user key and build. It is accepted, and another user key after it is refused. Started, and built with no attributes, a user key after that is refused"
   - id: superseded-rejection
