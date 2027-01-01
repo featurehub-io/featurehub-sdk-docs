@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.28.14
+  version: 1.28.15
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -85,6 +85,16 @@ spec:
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.28.15
+      changes:
+        - "providers.context_change.single_context.asynchronous_resolution: each context has a request and a full waitForReady of its own, which starts when its turn comes, and its resolutions share them. One context that FeatureHub never answered for used up the time of the next, which was then never asked for (Rust, JavaScript)"
+        - "providers.context_change.single_context.asynchronous_resolution.overtaken, other_threads: new. A resolution overtaken by a newer context is an error and never has the newer one's value, and a listener must not wait for a resolution (C++)"
+        - "providers.context_change.requests.changed_by_a_listener.in_flight: new. The older context's request is cancelled where it can be, and otherwise its answer is ignored (Swift)"
+        - "repository.out_of_date_store.key_in_use: the other feature, which is ignored, still counts as in the store's set, so a copy of it that is held is kept (Ruby)"
+        - "repository.update_rule_other_feature: the last in the array is taken for an application's own store too (Python)"
+        - "repository.connection_events.no_locks: also covers closing and releasing what the application gave the SDK, and a listener that removes itself while it is told of something (Swift, C++)"
+        - "repository.connection_events.loggers: a logger must not be called where it can hold up a resolution that is waiting for features (PHP)"
+        - "conformance: polling-zero-interval no longer rules out what initialised_again and already_running allow once a request has succeeded (Python, Dart). single-context, context-changed-by-a-listener, renamed-feature-store and listeners-still-true have the cases above"
     - version: 1.28.14
       changes:
         - "repository.out_of_date_store.key_held_twice: new. A store's copy that is known to be out of date is set aside before one feature is chosen for each key. update_rule_other_feature said not to work around a key held twice, which is now only for a process that cannot tell which copy is out of date (Python, JavaScript)"
@@ -1062,6 +1072,13 @@ repository:
       application's other listeners, but not the SDK's own: a provider MUST
       still hear of changes, and report its events, while a listener of the
       application's is blocked.
+
+      All of this goes for whatever else of the application's the SDK calls:
+      closing its stores and connections, and letting go of them and of its
+      listeners, as in some languages the last reference to go runs the
+      application's own code (a destructor, a deinit, a Drop). A listener
+      MAY remove itself while it is being told of something: removing it MUST
+      NOT wait for that call to end.
     superseded: >-
       So another thread can make a connection while an older one is still
       being made. The older one finishing late MUST NOT undo the newer one's
@@ -1076,7 +1093,10 @@ repository:
       no_locks is not required of an application's logger, but an SDK SHOULD
       NOT hold a lock when it calls one. Where it may, its documentation
       MUST say that a logger must not wait for another thread that uses the
-      SDK.
+      SDK. A logger that is slow, or that lets other work run (a coroutine
+      that yields, say), SHOULD NOT hold up for good a resolution that is
+      waiting for features: what ends its wait comes before the log, or
+      does not depend on it.
     late_listeners: >-
       A listener added after an event has happened MUST be told it at once,
       when it is added (connection_failed before environment_stale if both
@@ -1146,9 +1166,9 @@ repository:
     (featurehub_edge.polling.several_api_keys): first take one feature for
     each key, the highest version, and the last of those with the same
     version. Otherwise each would replace the other on every poll. In a
-    shared store's set, which is one environment's, take the last in the
-    array instead: a store appends what it adds, so that is the one made
-    again. After renames with no new version a store can hold a
+    store's set (any store's, an application's own included), which is one
+    environment's, take the last in the array instead: a store appends what
+    it adds, so that is the one made again. After renames with no new version a store can hold a
     key twice for another reason, and the last can be the out of date one
     (feature-store.yaml redis_store.write.same_sha). A process that has had
     FeatureHub's full set can tell, and sets that one aside first
@@ -1217,7 +1237,9 @@ repository:
       A store's full set may also have another feature, with another id, under
       the key a kept feature was renamed to: one that had the key before, and
       was deleted. The kept feature stays, whatever the versions and the
-      order of the set, and the other one is ignored. This is for a kept
+      order of the set, and the other one is ignored. Ignored, it still
+      counts as in the set: if it is held, under another key, that copy is
+      kept and not removed. This is for a kept
       feature whose key differs from the store's; if only its type does,
       update_rule_other_feature applies, as the other one may have been made
       again. It goes for every feature the store has under another key than
@@ -1749,6 +1771,11 @@ providers:
         no store, transport or other listener is told of paid after it has
         been told of gold. The call that made the change to paid waits for
         gold's features, or returns.
+
+        in_flight: if the request for paid has been sent by then, it is
+        cancelled where the HTTP client allows that, and otherwise its answer
+        is ignored. An SDK controls only the order in which it sends them, so
+        the server may still get paid's last if neither can be helped.
     invalid_context:
       applies_to: "client-side providers that send the context, which the OpenFeature SDK gives one context at a time. One that evaluates locally has nothing to fetch, so only the resolutions are INVALID_CONTEXT. A server-side provider's resolution with such a context is an INVALID_CONTEXT error and affects nothing else"
       rule: >-
@@ -1949,13 +1976,35 @@ providers:
         are serialised. A resolution whose context differs from the active
         one starts the change, and it and every resolution queued after it,
         whatever its context, waits for the new context's features, up to
-        waitForReady. If they have not arrived by then, that resolution
+        waitForReady. If they have not arrived by then, every resolution
+        waiting for that context
         returns the code default with ERROR and PROVIDER_NOT_READY; the next
         resolution for the same context waits for them again (up to
         waitForReady), without asking the source again (except for passive
         polling's refresh, at most once an interval:
         polling_transport.passive_polling.awaiting_features); one for yet another
         context starts a new change.
+
+        own_wait: when the wait for one context ends, with its features or
+        without, the next context queued is requested, and has a full
+        waitForReady from then. Otherwise a user's plan paid that FeatureHub
+        never answers for would use up the time of gold, which would never be
+        asked for. Resolutions for the same context, made while it is waited
+        for or queued, share one request and one wait. So a resolution that
+        has to wait for an earlier context can take longer than waitForReady,
+        and the SDK's documentation MUST say so. Initialisation does not:
+        waitForReady limits the whole of it.
+
+        overtaken: a resolution whose context has been replaced by a newer
+        one before it could read its value (by a listener told of its
+        features, say) returns the code default with ERROR and
+        PROVIDER_NOT_READY. It MUST NOT return the newer context's value.
+
+        other_threads: a resolution on another thread while the context
+        changes waits its turn as any other does. A listener that is called
+        during the change must therefore not wait for one, on its own thread
+        or another, and the SDK's documentation MUST say so. It MAY start
+        one.
       synchronous_resolution: >-
         Where resolutions are synchronous and cannot wait (Dart's client
         provider; OpenFeature's static-context SDKs, where the application
@@ -1970,7 +2019,8 @@ providers:
       bounded_wait: >-
         The wait is bounded by waitForReady however the transport behaves:
         a transport whose contextChanged only returns once it has the
-        features (a poll) does not lengthen it.
+        features (a poll) does not lengthen it. This is the wait for one
+        context (asynchronous_resolution: own_wait).
       used_directly:
         rule: >-
           An SDK used without a provider, whose application changes the
@@ -3033,7 +3083,7 @@ conformance:
   - id: polling-cache-control-ignored
     check: "a Cache-Control max-age on a 200 or 236 response (with no pollInterval) leaves the configured poll interval unchanged"
   - id: polling-zero-interval
-    check: "with an interval of 0, activePolling and passivePolling (FeatureHub and snapshot) make exactly one request, however many resolutions follow and whatever pollInterval says; the transport does not stop or fail. In another run, with a client-evaluated key, that request gets a 503: initialising again makes exactly one more, and its features are read. Initialising once more after that makes none"
+    check: "with an interval of 0, activePolling and passivePolling (FeatureHub and snapshot) make exactly one request, however many resolutions follow and whatever pollInterval says; the transport does not stop or fail. In another run, with a client-evaluated key, that request gets a 503: initialising again makes exactly one more, and its features are read. Initialising once more after that makes none for this reason: a server-side provider makes no request, while a client-side provider that makes a new connection when it is initialised again, and an SDK used directly (providers.context_change.single_context.one_user_enforced.already_running), may make one"
   - id: polling-negative-interval
     check: "a negative poll interval is a validation error"
   - id: polling-minimum-interval
@@ -3176,7 +3226,7 @@ conformance:
   - id: replaced-connection-starts-afresh
     check: "where a connection can be closed and another made: one user has features, the connection is stopped by a 403 (and, in another run, a 236 or edge.stale), and it is replaced. At once both flags are false, readiness is Stale and the features held resolve. When the new connection's features arrive readiness is Ready, a provider that was STALE is READY, and their values are read. Then a change of the user's plan (server-evaluated key) makes a request, and its features are read, and with passive polling a read makes one once the interval has passed. In other runs: the new connection gets a 403 too, and each connection listener is told once more, while a provider that is still STALE does not report it again; the plan is changed while the first is stopped, and the new one's first request has the new plan; the 403 comes before any features, and readiness goes Failed, NotReady, Ready, while the provider goes from fatal to an ordinary error as the connection is replaced, and is READY with the features, also with passive polling when the new connection's first request gets a 503 and a read makes the next; the user's plan is changed while the connection is being replaced, and the new one asks for the new plan; the replacement is a transport of the application's own, which is told the user's context; one that reports a 403 while it is being made, which leaves connection_failed true and the listeners told; one that brings features and then throws while it is being made, which leaves connection_failed true and readiness Stale; the 403 comes before any features and a store then brings some, and readiness goes Failed, Stale, Ready, with the store's features read in between; a readiness listener replaces the connection again when it is told of the first replacement, and the user's context and the provider use the newest one, for a read and for a change of plan; the provider has a store (client-evaluated key), which has the new connection's features written to it, and gives the repository what another process then stores; and, where it is supported, catch-and-release is on. If the connection is only closed, or the new one cannot be made (an invalid timeout, say), the flags and readiness stay as they were. No READY is reported after the new connection has stopped for one that was queued before. Repeat it for every way the SDK allows a connection to be replaced"
   - id: listeners-still-true
-    check: "two connection listeners, and two readiness listeners. The first one told that the connection has failed (and, in other runs, that the environment is stale) replaces the connection at once: the second is not told of it, nor of a readiness that is no longer so. If the new connection fails too, the second is told once. If the first only closes the connection, the second is told, and so it is if the replacement cannot be made (and, with threads, if that is found out on another thread). With threads: in one more run the first listener has another thread replace the connection, change the user's plan and read a flag, and waits for it, for a connection that failed after it was made and for one that fails while it is being made: nothing hangs. In others that thread closes the connection, the listener itself reads a flag with passive polling, and, with a store, the listener is told of the features the store brings: nothing waits for the listener for more than a second. While a listener of the application's is blocked, a provider still reports that the connection has failed. A connection that finishes being made after a newer one was made leaves the newer one in use, with its state, and is closed"
+    check: "two connection listeners, and two readiness listeners. The first one told that the connection has failed (and, in other runs, that the environment is stale) replaces the connection at once: the second is not told of it, nor of a readiness that is no longer so. If the new connection fails too, the second is told once. If the first only closes the connection, the second is told, and so it is if the replacement cannot be made (and, with threads, if that is found out on another thread). With threads: in one more run the first listener has another thread replace the connection, change the user's plan and read a flag, and waits for it, for a connection that failed after it was made and for one that fails while it is being made: nothing hangs. In others that thread closes the connection, the listener itself reads a flag with passive polling, and, with a store, the listener is told of the features the store brings: nothing waits for the listener for more than a second. While a listener of the application's is blocked, a provider still reports that the connection has failed. A store and a connection of the application's own, whose closing (and destructor, where there is one) has another thread read a flag and waits for it, close without hanging, and a listener that removes itself when it is told of something does not hang, and is told once. A connection that finishes being made after a newer one was made leaves the newer one in use, with its state, and is closed"
   - id: replaced-while-being-made
     check: "where the application can supply its own connections: one reports a 403 while it is being made, and a connection listener replaces it at once. The newer one is the one polled and told the context, connection_failed is false, and the older is closed, unless both are the same object, which is not closed. Where the SDK can tell which connection reported something: in other runs the older one, once replaced and still being made, reports features, a 403 and a stale environment, and the newer one's state and features do not change. Where catch-and-release is supported: after a rejected connection is replaced, a listener told of its held back features replaces it again, and readiness is Stale until the newest one's features arrive. In another run it is replaced again only later, with its first features still held back: readiness goes from Ready to Stale, and stays Ready if they had been released. A provider of connections that returns nothing is asked once, and what asked for it fails"
   - id: store-has-features
@@ -3200,7 +3250,7 @@ conformance:
   - id: renamed-feature-late-update
     check: "holding id 1 with key new and version 2, a single feature with id 1, key old and version 1 changes nothing: old still has no value"
   - id: renamed-feature-store
-    check: "FeatureHub's full set has id 1, version 1 with key new. A store then sends a full set, and in another run a single feature, with id 1, version 1 and key old: new keeps its value, old has none, and no listener is called. The same with the key unchanged and another type: the type held stays. Then the store sends id 1 at version 2 with key newer: newer has the value and new has none. With the store's features first, FeatureHub's full set with key new renames the store's. Also with the store's full set having id 1, version 1, key old and id 2, key new, at version 1 and at version 5, in either order, where FeatureHub's set had only id 1 with key new: new keeps id 1's value and old has none. The same where FeatureHub's set had id 1 at version 2 with key new. A key held twice: FeatureHub's set has id 1, version 1, key b and id 2, version 1, key c, renamed from a and b with no new version. A store's set then has id 1, version 2, key b and id 2, version 1, key b, in both orders: b has id 1's value at version 2, and c keeps id 2's. An SDK SHOULD also try every such set: with FeatureHub's set of 3 features held, a store's set of them with every arrangement over 4 keys (two with the same key included), every version up to the one held, and every order, where each copy with the key held is the one held: nothing held changes, and no listener is called. Where the source is sent the context: FeatureHub's set for a user's plan free has id 1, version 1, key new, the plan changes to paid, and a store then sends the features for paid with id 1, version 1, key old: the value for free is under neither key"
+    check: "FeatureHub's full set has id 1, version 1 with key new. A store then sends a full set, and in another run a single feature, with id 1, version 1 and key old: new keeps its value, old has none, and no listener is called. The same with the key unchanged and another type: the type held stays. Then the store sends id 1 at version 2 with key newer: newer has the value and new has none. With the store's features first, FeatureHub's full set with key new renames the store's. Also with the store's full set having id 1, version 1, key old and id 2, key new, at version 1 and at version 5, in either order, where FeatureHub's set had only id 1 with key new: new keeps id 1's value and old has none. The same where FeatureHub's set had id 1 at version 2 with key new. In another run FeatureHub's set has id 1, version 2, key new and id 2, version 1, key other, and the store's has id 1, version 1, key old and id 2, version 2, key new: id 2 stays under other, with the value held. A key held twice: FeatureHub's set has id 1, version 1, key b and id 2, version 1, key c, renamed from a and b with no new version. A store's set then has id 1, version 2, key b and id 2, version 1, key b, in both orders: b has id 1's value at version 2, and c keeps id 2's. An SDK SHOULD also try every such set: with FeatureHub's set of 3 features held, a store's set of them with every arrangement over 4 keys (two with the same key included), every version up to the one held, and every order, where each copy with the key held is the one held: nothing held changes, and no listener is called. Where the source is sent the context: FeatureHub's set for a user's plan free has id 1, version 1, key new, the plan changes to paid, and a store then sends the features for paid with id 1, version 1, key old: the value for free is under neither key"
   - id: new-context-older-version
     check: "holding a feature at version 5 for a user's plan free, the plan changes to paid, and the full set for paid, from FeatureHub and in another run from a store, has it at version 4: the value for paid is used. A second full set with version 3 then changes nothing"
   - id: new-context-single-update
@@ -3218,7 +3268,7 @@ conformance:
   - id: early-context-features
     check: "(SDKs with threads) server-evaluated key, polling passively, with the features held for a user's plan free: the plan changes to paid, and a flag is read on another thread after the context has changed and before the repository is marked Stale, so that the read's request is answered with the full set for paid first. The server gets one request with paid, readiness ends Ready, the wait for the change ends, and paid's features are held. An SDK where the two are one step passes by showing that the read cannot come between them"
   - id: context-changed-by-a-listener
-    check: "a listener told of the free plan's full set changes the user's plan to paid at once, with a readiness listener and with a feature listener: readiness is Stale, a wait for the paid plan's features does not end until its full set arrives, and that set replaces everything held, though its versions are lower. In another run the application changes the plan from free to paid, and a readiness listener told that it is Stale changes it to gold at once: the last request made, and the last context a store and a transport of the application's own are told, is gold, whether or not paid was asked for before it, and gold's features are read. Every way of connecting that the SDK has, and a listener told of something as the connection is made"
+    check: "a listener told of the free plan's full set changes the user's plan to paid at once, with a readiness listener and with a feature listener: readiness is Stale, a wait for the paid plan's features does not end until its full set arrives, and that set replaces everything held, though its versions are lower. In another run the application changes the plan from free to paid, and a readiness listener told that it is Stale changes it to gold at once: the last request made, and the last context a store and a transport of the application's own are told, is gold, whether or not paid was asked for before it, and gold's features are read. In another, in an asynchronous provider, a listener told of paid's features starts a resolution for gold: the one for paid has paid's value, or the code default with PROVIDER_NOT_READY, never gold's, and the one for gold has gold's. Every way of connecting that the SDK has, and a listener told of something as the connection is made"
   - id: invalid-context
     check: "(client-side providers that send the context) a change to an invalid context while a valid one is pending: ERROR with INVALID_CONTEXT, and nothing when the pending features arrive or its time runs out; resolutions are INVALID_CONTEXT; the valid context given again reports CONTEXT_CHANGED and resolves. Initialising with an invalid context fails with INVALID_CONTEXT and makes no request, and a 403 to the next valid context's first request is PROVIDER_FATAL"
   - id: same-context-repeated
@@ -3315,7 +3365,11 @@ conformance:
       waitForReady gives that resolution the code default with
       PROVIDER_NOT_READY (not the previous context's value), and the next
       resolution for that context waits again and gets its value, the
-      source being asked once. In a synchronous SDK, during a context
+      source being asked once. In another run the user's plan paid is never
+      answered: a resolution for it, and two for gold made just after, which
+      is answered just before gold's own waitForReady ends. Paid is
+      PROVIDER_NOT_READY after waitForReady, both for gold have its value,
+      and the source was asked once for each. In a synchronous SDK, during a context
       change a resolution returns the previous context's value with reason
       STALE, after waitForReady the code default with PROVIDER_NOT_READY,
       and once the features arrive the new context's value with its usual

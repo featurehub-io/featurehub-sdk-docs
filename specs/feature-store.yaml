@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-feature-store
-  version: 1.14.5
+  version: 1.14.6
   status: >-
     1.5.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Java and Dart, not all released yet. The whole is
@@ -56,6 +56,9 @@ spec:
     implemented in PHP, .NET, Ruby, JavaScript, Python and Java as
     well as Dart
   changelog:
+    - version: 1.14.6
+      changes:
+        - "raw_feature_updates.which_are_stores: an SDK whose sources have a type may go by that instead of the name, and an application's own connection must not use a name ending in -store (Rust, Swift)"
     - version: 1.14.5
       changes:
         - "raw_feature_updates.which_are_stores: new. A source is a store if its name ends in -store, an application's own included. Ruby's local-yaml is the one exception (Dart and .NET knew only the names listed)"
@@ -287,7 +290,10 @@ raw_feature_updates:
     store included, whatever comes before that: my-cache-store, say. Every
     other source is FeatureHub, or stands for it. The one exception is Ruby's
     local-yaml, a store too. An SDK's documentation MUST tell an application
-    that writes a store to end its source's name that way.
+    that writes a store to end its source's name that way, and one that
+    supplies its own connection not to: its features would be taken for a
+    store's, and not for FeatureHub's answer. An SDK whose sources have a
+    type that says which are stores MAY go by that, whatever their names.
   events:
     FeaturesReceived: {fields: [features, source], meaning: "a complete set, replacing all previous features"}
     FeatureReceived: {fields: [feature, source], meaning: "one feature added or changed"}
@@ -1103,7 +1109,7 @@ conformance:
   - {id: redis-removes-unwritten, check: "a new feature from FeatureHub cannot be written, and another process then stores it. A full set that leaves it out removes it from Redis, and a refresh does not bring it back. It is kept if the stored copy is newer than the one received, and so is a feature this process never had"}
   - {id: redis-older-set-keeps-newer, check: "version 5 of a feature cannot be written, and a full set then has it at version 1: the repository has 5, and so does Redis once the set is written. Also with Redis emptied before the set arrives. If the set has it under another key, the set's is used"}
   - {id: redis-first-set-after-singles, check: "with Redis empty and no full set yet, version 5 of a feature arrives alone: nothing is written. The first full set then has it at version 1: the repository has 5, and so does Redis"}
-  - {id: own-store-is-a-store, check: "a store of the application's own, whose source is my-cache-store, brings a full set, and FeatureHub's first request fails: the source has not answered (featurehub-protocol.yaml polling_transport.context_changed.same_context), and the shared store does not take the set for FeatureHub's. A source of another name, my-cache, counts as FeatureHub"}
+  - {id: own-store-is-a-store, check: "a store of the application's own, whose source is my-cache-store, brings a full set, and FeatureHub's first request fails: the source has not answered (featurehub-protocol.yaml polling_transport.context_changed.same_context), and the shared store does not take the set for FeatureHub's. A source of another name, my-cache, counts as FeatureHub. An SDK that goes by a source's type checks the same with the two types"}
   - {id: store-does-not-undo-renames, check: "featurehub-protocol.yaml conformance renamed-feature-store"}
   - {id: redis-refresh-keeps-renames, check: "Redis holds id 1 at version 1 with key old, and FeatureHub's full set has it at version 1 with key new. Another process then writes a newer version of another feature: after the refresh that feature is new, new still has its value, and old has none. The same where the two copies at version 1 have the same key and differ in lock, value and strategies: the repository still has FeatureHub's. In another run the rename comes from FeatureHub as a single feature, with no full set before it: after the first load, and after a refresh, new has its value, and old has none"}
   - {id: redis-emptied-after-merge, check: "this process holds features 1 and 2; another deletes 1 and adds 3; this one, which has not refreshed since, writes a newer 2. Redis is emptied, and this one writes a newer 2 again: Redis has 2 and 3, not 1. A refresh then gives the repository 3 (undelivered)"}
