@@ -48,7 +48,7 @@
 
 spec:
   name: featurehub-rollout-strategies
-  version: 2.1.5
+  version: 2.1.6
   status: >-
     2.1.0's changes are implemented in JavaScript, .NET, Python, Ruby, PHP,
     Go, Swift, Java and Dart, not all released yet, and not in Edge. 2.0.0:
@@ -57,6 +57,9 @@ spec:
     Dart (featurehub-flutter-sdk PR #30), not released yet.
     Conformance is the golden fixture
   changelog:
+    - version: 2.1.6
+      changes:
+        - "matchers.regex_vectors: U+2E2F (vertical tilde) in a group's name, which Java's identifiers allow and JavaScript's don't. JavaScript's behaviour, as before"
     - version: 2.1.5
       changes:
         - "SEMANTIC_VERSION.range: spells out two of node-semver's rules that Ruby's own reader of ranges missed, build metadata and any-version alternatives. vectors cover them. No behaviour changes"
@@ -560,6 +563,8 @@ matchers:
     - {pattern: '^\k$', supplied: "k", result: true, shows: "\\k is the letter k where the pattern has no named groups"}
     - {pattern: '^\k<a>$', supplied: "k<a>", result: true, shows: "with a name after it too"}
     - {pattern: '^(?<a>x)\k<a>$', supplied: "xx", result: true, shows: "with a named group, \\k<a> is a back reference to it"}
+    - {pattern: "(?<\u2E2F>orm)", supplied: "orm", result: false, shows: "U+2E2F (vertical tilde) cannot start a group's name, although Java's identifiers allow it, so the pattern is not valid"}
+    - {pattern: '(?<a\u{2e2f}>orm)', supplied: "orm", result: false, shows: "nor be in one, here written as an escape"}
     - {pattern: '^\x$', supplied: "x", result: true, shows: "\\x without two hex digits is the letter x"}
     - {pattern: '^\x4$', supplied: "x4", result: true, shows: "one digit is not enough"}
     - {pattern: '^\x41$', supplied: "A", result: true, shows: "with two it is the character"}
