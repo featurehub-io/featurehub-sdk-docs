@@ -47,7 +47,7 @@
 
 spec:
   name: featurehub-protocol
-  version: 1.28.16
+  version: 1.28.17
   sdk_version: 2
   status: "implemented-in-dart, and in the JavaScript, .NET, Python, Go, Swift and Java SDKs for 1.6.0, not all released yet. 1.7.0's changes are implemented in every SDK they apply to, and 1.8.0's to 1.12.0's in JavaScript, not all released yet. 1.13.0's come from Swift's code review, which fixed most of them there; every SDK has to check itself"
   known_differences:   # accepted for now, with the version that corrects them
@@ -85,6 +85,11 @@ spec:
       differences:
         - "a handle the application already holds for a feature's old key keeps the feature's value after a rename, and takes its new key. Asking for the old key again gives nothing (repository.renamed_feature.code_holding_the_keys)"
   changelog:
+    - version: 1.28.17
+      changes:
+        - "repository.connection_events.may_hold_up, context_change.requests.changed_by_a_listener.threads: an SDK may hold a lock while it tells an application's own connection of a new context, to keep changes in order, if its documentation says so (Go)"
+        - "polling_transport.context_changed.initialised_again, one_user_enforced.already_running: with a server-evaluated key and an interval of 0 too, initialising again asks once more if no request of the connection in use has succeeded, a running provider included (Go)"
+        - "conformance: polling-zero-interval has the second"
     - version: 1.28.16   # refinements: what the rules already meant, and their limits. Only polling_transport.serialisation has a new exception
       changes:
         - "polling_transport.serialisation, context_change.requests.changed_by_a_listener.in_flight: a request for an older context is cancelled, or abandoned, and does not hold up the new one. With polling, one that was never answered did (Dart, JavaScript)"
@@ -875,6 +880,13 @@ polling_transport:
       provider's) MUST make one more request if none has succeeded yet, and
       the connection has not stopped for good. Once one has succeeded it
       makes none for this reason.
+
+      With a server-evaluated key and an interval of 0 the same goes for
+      initialising again, whether or not the provider is running (the first
+      request of a connection that replaced another failed, say): it makes
+      one more request, for the same user with their current context. What
+      counts is the connection in use, so one that the connection before it
+      made does not.
   failed_refresh: >-
     A refreshIfStale that fails, a custom transport's included, is logged and
     the features held are used. It MUST NOT fail the resolution that asked
@@ -1121,6 +1133,12 @@ repository:
       A store that is still closing when the SDK is started again, as the
       start may wait for it: its close must not wait for a thread that is
       starting the SDK.
+
+      An application's own connection, as it is told of a new context: the
+      SDK MAY hold a lock then, which keeps the changes in order. The call
+      must not wait for another thread that uses the same configuration, nor
+      block: it starts the request and returns. An SDK that waits for the
+      call to bring the features MUST NOT hold a lock while it does.
     closing: >-
       Closing a configuration or a provider closes everything the application
       supplied to it that it has to close (stores, connections,
@@ -1843,8 +1861,9 @@ providers:
         newest and making it are one step, in the repository and in the
         SDK's own connections. Otherwise an older change that was held up
         between the two undoes the newer one. A connection of the
-        application's own is the exception, as the SDK cannot hold a lock
-        while it calls it (repository.connection_events.no_locks).
+        application's own is the exception: an SDK that holds no lock while
+        it tells one may tell it of the older change last. It MAY hold one
+        instead (repository.connection_events.may_hold_up).
     invalid_context:
       applies_to: "client-side providers that send the context, which the OpenFeature SDK gives one context at a time. One that evaluates locally has nothing to fetch, so only the resolutions are INVALID_CONTEXT. A server-side provider's resolution with such a context is an INVALID_CONTEXT error and affects nothing else"
       rule: >-
@@ -1970,7 +1989,9 @@ providers:
           client-evaluated key keeps its connection and makes no request
           either, whatever context it is given, except as
           polling_transport.context_changed.initialised_again says (its
-          features are a store's, and its one request failed). afterwards.no_user_key is
+          features are a store's, and its one request failed). That exception
+          is for a server-evaluated key too, whatever context is given: the
+          request has the user's current one. afterwards.no_user_key is
           for a provider that is not running. This is for OpenFeature
           providers, which can be initialised again without the application
           meaning to fetch anything. An SDK used directly MAY make one
@@ -3160,7 +3181,7 @@ conformance:
   - id: polling-cache-control-ignored
     check: "a Cache-Control max-age on a 200 or 236 response (with no pollInterval) leaves the configured poll interval unchanged"
   - id: polling-zero-interval
-    check: "with an interval of 0, activePolling and passivePolling (FeatureHub and snapshot) make exactly one request, however many resolutions follow and whatever pollInterval says; the transport does not stop or fail. In another run, with a client-evaluated key, that request gets a 503: initialising again makes exactly one more, and its features are read. Initialising once more after that makes none for this reason: a server-side provider makes no request, while a client-side provider that makes a new connection when it is initialised again, and an SDK used directly (providers.context_change.single_context.one_user_enforced.already_running), may make one"
+    check: "with an interval of 0, activePolling and passivePolling (FeatureHub and snapshot) make exactly one request, however many resolutions follow and whatever pollInterval says; the transport does not stop or fail. In another run, with a client-evaluated key, that request gets a 503: initialising again makes exactly one more, and its features are read. Initialising once more after that makes none for this reason: a server-side provider makes no request, while a client-side provider that makes a new connection when it is initialised again, and an SDK used directly (providers.context_change.single_context.one_user_enforced.already_running), may make one. In another run, with a server-evaluated key and a running provider whose user has the plan free, its connection is replaced and the new one's first request gets a 503: initialising again, with no user key and in another run with the user's own, makes exactly one more, with the plan free, and its features are read. Once more after that makes none"
   - id: polling-request-never-answered
     check: "polling, server-evaluated key, a server that never answers the request for the user's plan free, and in another run sends half of the answer: the plan changes to paid, which is requested at once, and its features are read. An answer for free that comes after that changes nothing. Where there is a request timeout, half an answer and no change of plan: the request ends when the timeout does, and polling goes on"
   - id: polling-negative-interval
